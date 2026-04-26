@@ -1,14 +1,24 @@
 # AI 挑片 App：Swift On-device Implementation Doc
 
+> Scope note: this document is the technical future design.
+> `docs/MVP.md` is the source of truth for v0.1 implementation scope.
+
 目标：**纯 iOS、纯本地处理、无云端图片分析、无修图能力**。
-核心任务：从一批照片里自动分组、排序、解释，帮用户决定：
+v0.1 核心任务：从用户手动选择的一批照片里自动分组、排序、解释，帮用户决定：
 
 ```text
 保留
 备选
-建议删除
+建议忽略
+```
+
+后续阶段再评估：
+
+```text
 值得精修
 发布候选
+个人偏好学习
+相册级挑片
 ```
 
 ---
@@ -20,16 +30,16 @@
 | 层      | 技术                  | 选择理由                                                                                                                                         |
 | ------ | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | UI     | SwiftUI             | 只做 iOS，原生即可                                                                                                                                  |
-| 相册访问   | PhotosUI + PhotoKit | Photos picker 可在不申请完整相册权限的情况下让用户选择照片；PhotoKit 适合后续做相册级访问与受限权限处理。Apple 官方说明 PHPicker/Photos picker 可让用户选择照片而不要求完整照片库访问。([Apple Developer][1]) |
-| 图像读取   | PHImageManager      | 从 PHAsset 请求缩略图 / 中等尺寸图 / 原图数据。Apple 的 PHImageManager 就是用于从 Photos 资源取图像。([Apple Developer][2])                                              |
+| 相册访问   | v0.1: PhotosUI / PhotosPicker；后续: PhotoKit | Photos picker 可在不申请完整相册权限的情况下让用户选择照片；PhotoKit 只用于后续相册级访问、最近照片和受限权限处理。([Apple Developer][1]) |
+| 图像读取   | v0.1: PhotosPickerItem / Transferable / CGImageSource；后续: PHImageManager | v0.1 只处理用户显式选择的图片数据；PHImageManager/PHAsset 管线留给已授权的 PhotoKit 场景。([Apple Developer][2]) |
 | 图像相似度  | Vision FeaturePrint | Apple Vision 提供 `VNGenerateImageFeaturePrintRequest`，用于生成图像 feature print 并计算图像相似度。([Apple Developer][3])                                    |
-| 人脸质量   | Vision Face APIs    | Vision 支持人脸 landmarks；Face Capture Quality 可产生人脸捕获质量分。([GitHub][4])                                                                          |
-| 模型推理   | Core ML             | Core ML 是 Apple 平台的本地 ML 推理框架，支持把 PyTorch / TensorFlow 等模型转换为 Core ML 并集成到 App。([Apple Developer][5])                                        |
+| 人脸质量   | Vision Face APIs    | Vision 支持人脸检测、landmarks 和 Face Capture Quality；v0.1 只使用基础人脸质量信号。([Apple Developer][4])                                                                          |
+| 模型推理   | v0.1 不引入自定义 Core ML 模型；后续 Core ML | Core ML 是 Apple 平台的本地 ML 推理框架，后续可用于 NIMA-small、MobileCLIP 或自训练 scorer。([Apple Developer][5])                                        |
 | 低级图像计算 | Accelerate / vImage | vImage 是 Apple 的高性能图像处理库，支持卷积、几何变换、直方图等图像操作。([Apple Developer][6])                                                                           |
-| 本地存储   | SQLite + GRDB       | GRDB 是 Swift 的 SQLite toolkit，适合做可控 schema、批量写入、索引和并发读取。([GitHub][7])                                                                        |
-| 后台补充处理 | BackgroundTasks     | Apple BackgroundTasks 可用于让 App 在后台更新内容或执行分钟级处理任务，但系统仍可能中断。([Apple Developer][8])                                                             |
+| 本地存储   | v0.1: Session JSON + file cache；后续 SQLite + GRDB | v0.1 先减少迁移和数据库复杂度；GRDB 留给更长期的 session、feature 和偏好数据。([GitHub][7])                                                                        |
+| 后台补充处理 | v0.1 前台处理；后续 BackgroundTasks | v0.1 不承诺退后台完成；BackgroundTasks 只作为后续增强，并且系统仍可能中断。([Apple Developer][8])                                                             |
 iOS 26+：
-优先使用 BGContinuedProcessingTask
+后续可评估 BGContinuedProcessingTask
 用于用户显式发起的“分析这批照片”
 
 iOS 17～25：
@@ -46,7 +56,7 @@ Live Activity 只做进度展示，不作为执行保障
 | 云端推理                              | 产品隐私定位不允许                                                                      |
 | OpenCV 作为 P0 依赖                   | 包体、编译、Swift 集成复杂；BRISQUE 可以后置                                                  |
 | 直接跑 MUSIQ 大模型                     | Transformer + 多尺度输入，on-device 批量处理成本太高                                         |
-| Core ML on-device training 作为 MVP | Apple 支持可更新模型和 MLUpdateTask，但工程复杂度高；MVP 用本地线性 ranker 更稳。([Apple Developer][9]) |
+| Core ML on-device training 作为 MVP | Apple 支持可更新模型和 MLUpdateTask，但工程复杂度高；v0.1 只记录 override event，不训练。([Apple Developer][9]) |
 
 ---
 
@@ -62,7 +72,7 @@ embedding 不上传
 模型推理全部本地完成
 ```
 
-允许：
+后续允许：
 
 ```text
 App Store 下载 App 内置模型
@@ -93,7 +103,7 @@ App Store 下载 App 内置模型
 ```text
 这一组推荐保留第 6 张
 第 4 张作为备选
-第 1、2、3 张建议删除
+第 1、2、3 张建议忽略
 ```
 
 分数只作为内部排序依据。
@@ -101,6 +111,8 @@ App Store 下载 App 内置模型
 ---
 
 # 3. 总体架构
+
+以下是长期架构。v0.1 只实现其中的 PhotosPicker、downsampling、基础分析、FeaturePrint 分组、规则排序、规则解释和 session 结果。
 
 ```text
 App
@@ -111,8 +123,10 @@ App
 │
 ├── PhotoAccess
 │   ├── PhotosPickerAdapter
-│   ├── PhotoKitAssetProvider
-│   ├── PHImageManagerClient
+│   ├── PhotosPickerItemLoader
+│   ├── TransferableImageLoader
+│   ├── PhotoKitAssetProvider future
+│   ├── PHImageManagerClient future
 │   └── ThumbnailCache
 │
 ├── AnalysisPipeline
@@ -128,17 +142,19 @@ App
 │   ├── VisionFeaturePrintExtractor
 │   ├── FaceAnalyzer
 │   ├── TechnicalQualityAnalyzer
-│   ├── AestheticScorer
-│   ├── CompositionScorer
+│   ├── AestheticScorer future
+│   ├── CompositionScorer future
 │   ├── MobileCLIPEncoder optional
-│   └── PreferenceRanker
+│   └── PreferenceRanker future
 │
 ├── Persistence
-│   ├── GRDB Database
+│   ├── SessionJSONStore
+│   ├── FileCacheStore
+│   ├── GRDB Database future
 │   ├── FeatureStore
 │   ├── GroupStore
-│   ├── PreferenceStore
-│   └── ModelRegistry
+│   ├── PreferenceStore future
+│   └── ModelRegistry future
 │
 └── System
     ├── BackgroundTaskScheduler
@@ -163,7 +179,7 @@ Target iOS: 18 / 19
 ```text
 SwiftUI、PhotosUI、Vision、Core ML、BackgroundTasks 都足够成熟
 iOS 17+ 可以减少兼容层
-国内 iPhone 用户如果是愿意为 AI 工具付费的人，系统版本通常不会太旧
+国内 iPhone 用户如果愿意尝试本地 AI 工具，系统版本通常不会太旧
 ```
 
 如果你特别在意覆盖率，可以降到 iOS 16，但会增加测试面。
@@ -193,7 +209,7 @@ iOS 17+ 可以减少兼容层
   ↓
 用户确认 / 改选
   ↓
-记录 pairwise preference
+记录 override event（v0.1 不训练）
   ↓
 输出挑片结果
 ```
@@ -201,9 +217,9 @@ iOS 17+ 可以减少兼容层
 ## 5.2 工程 pipeline
 
 ```text
-PHAsset[]
+PhotosPickerItem[]
   ↓
-AssetSnapshot[]
+SelectedPhotoData[]
   ↓
 ThumbnailImage[]
   ↓
@@ -231,7 +247,7 @@ MVP 首页：
 选择照片
 ```
 
-使用 PhotosUI 的 PhotosPicker / PHPicker 风格入口。Apple 官方说明 PHPicker 可以让用户选择照片/视频，而不用让 App 拿完整 Photos Library access。([Apple Developer][1])
+使用 PhotosUI 的 `PhotosPicker`。Apple 官方说明 PhotosUI 的 picker 只给 App 访问用户选择的照片，适合 v0.1 的手动选择流程。([Apple Developer][1])
 
 优点：
 
@@ -249,6 +265,20 @@ MVP 首页：
 ```
 
 但 MVP 足够。
+
+v0.1 输入模型：
+
+```text
+PhotosPickerItem
+  ↓
+Transferable / image data
+  ↓
+CGImageSource downsample
+  ↓
+analysis image
+```
+
+不要在 v0.1 默认假设有 `PHAsset`、`localIdentifier` 或完整相册权限。
 
 ## 6.2 v0.2：PhotoKit 受限权限
 
@@ -277,8 +307,8 @@ MVP 首页：
 | 缩略图展示               |      256 px longest side |
 | blur / exposure     |      512 px longest side |
 | Vision FeaturePrint |               512～768 px |
-| NIMA / aesthetic    | 224 / 299 / 384 px，取决于模型 |
-| MobileCLIP          |       按模型要求，通常 224 / 336 |
+| NIMA / aesthetic future | 224 / 299 / 384 px，取决于模型 |
+| MobileCLIP future   |       按模型要求，通常 224 / 336 |
 | 人脸分析                |         1024 px 或人脸 crop |
 | 最终预览                |               系统按需加载高质量图 |
 
@@ -292,7 +322,7 @@ Memory cache:
 Disk cache:
 - normalized thumbnail JPEG/HEIF
 - feature vectors
-- model scores
+- model scores future
 ```
 
 不要缓存用户原图副本。
@@ -302,7 +332,7 @@ Disk cache:
 
 # 8. 数据库设计
 
-推荐 SQLite + GRDB。GRDB 是 Swift 的 SQLite toolkit，并支持数据库观察、并发和迁移等能力。([The Swift Package Index][11])
+v0.1 推荐先用 Session JSON + file cache。下面的 SQLite + GRDB schema 是 post-MVP 设计，适用于需要跨 session 查询、长期偏好和模型版本隔离之后。GRDB 是 Swift 的 SQLite toolkit，并支持数据库观察、并发和迁移等能力。([The Swift Package Index][11])
 
 ## 8.1 表结构
 
@@ -560,7 +590,7 @@ dynamic_range
 
 ## 9.2.3 BRISQUE
 
-BRISQUE 是 no-reference image quality assessment，也就是不需要参考图的图像质量评价。OpenCV 的 `QualityBRISQUE` 是一个现成实现。([ResearchGate][12])
+BRISQUE 是 no-reference image quality assessment，也就是不需要参考图的图像质量评价。OpenCV 的 `QualityBRISQUE` 是一个现成实现。([OpenCV][12])
 
 但 v0.1 不建议引入 OpenCV。
 
@@ -583,7 +613,7 @@ OpenCV iOS 包体和构建复杂度不值得 P0 承担
 
 # 9.3 人像质量评分
 
-人像是高频使用场景，必须 P0 做好。
+人像是高频使用场景，v0.1 做基础质量防错，后续再做更细的人像状态判断。
 
 ## Vision 输入
 
@@ -592,7 +622,7 @@ OpenCV iOS 包体和构建复杂度不值得 P0 承担
 main face crop
 ```
 
-Apple Vision 支持人脸 landmarks request；Face Capture Quality request 会输出一个浮点质量值，常用于判断人脸捕获质量。([GitHub][4])
+Apple Vision 支持人脸 landmarks request；Face Capture Quality request 会输出一个浮点质量值，常用于判断人脸捕获质量。([Apple Developer][4])
 
 ## 指标
 
@@ -642,6 +672,8 @@ output: open / half_closed / closed
 ---
 
 # 9.4 美学评分：NIMA-small
+
+Future design only. v0.1 不使用 NIMA，避免模型训练、转换、包体和端上性能复杂度。
 
 NIMA 的核心不是预测一个简单均值，而是预测人类评分分布。Google Research 说明 NIMA 会预测 human opinion score distribution，AVA 数据集中每张照片平均约 200 人评分，NIMA 的 aesthetic ranking 接近人类平均评分。([Google Research][13])
 
@@ -693,6 +725,8 @@ NIMA 输出的是“大众审美 baseline”。
 
 # 9.5 CLIP Aesthetic / MobileCLIP
 
+Future design only. v0.1 不使用 CLIP / MobileCLIP。
+
 CLIP Aesthetic 常见方式：
 
 ```text
@@ -703,8 +737,8 @@ LAION 的 aesthetic predictor 就是这一类路线。Apple 的 MobileCLIP 是�
 
 ## 本项目用法
 
-不建议 v0.1 就强依赖 MobileCLIP。
-建议作为 v0.2 的增强：
+不建议 v0.1 依赖 MobileCLIP。
+可以作为 v0.2+ 的增强：
 
 ```text
 MobileCLIP image encoder
@@ -740,7 +774,9 @@ NIMA：可保留为 baseline
 
 # 9.6 MUSIQ
 
-MUSIQ 是 Google 的 Multi-scale Image Quality Transformer，优势是可以处理 full-size image、不同分辨率和不同长宽比；Google 介绍其目标就是在不固定裁剪/缩放破坏构图的情况下做图像质量/美学评价。([ACM Digital Library][16])
+Future design only. v0.1 不在端上运行 MUSIQ。
+
+MUSIQ 是 Google 的 Multi-scale Image Quality Transformer，优势是可以处理 full-size image、不同分辨率和不同长宽比；Google 介绍其目标就是在不固定裁剪/缩放破坏构图的情况下做图像质量/美学评价。([Google Research][16])
 
 但不建议直接部署端上。
 
@@ -778,6 +814,8 @@ Transformer 多尺度推理复杂
 
 # 9.7 CADB / PARA
 
+Future design only. v0.1 不接入这些数据集或对应模型。
+
 CADB 是图像构图评价数据集，包含 9,497 张图像，每张由 5 位有美术背景的评分者给 1～5 的构图质量分。([GitHub][17])
 
 PARA 是 personalized image aesthetics 数据集，包含 31,220 张图、438 名受试者标注、9 个图像客观属性和 4 个主观属性。([arXiv][18])
@@ -811,6 +849,8 @@ output:
 ---
 
 # 9.8 用户 pairwise preference 个性化
+
+Future design only. v0.1 只记录 override event，不用这些事件训练 ranker，也不改变全局排序。
 
 ## 核心思想
 
@@ -854,8 +894,7 @@ x(photo) = [
 
 ## 本地 ranker
 
-MVP 不用 Core ML update。
-直接本地实现线性 pairwise ranker：
+v0.2+ 不用 Core ML update 时，可以先本地实现线性 pairwise ranker：
 
 ```text
 score_user(photo) = w · x(photo)
@@ -876,7 +915,7 @@ w = w - lr * gradient
 ## 为什么不用 Core ML on-device training 作为 P0
 
 Apple Core ML 确实支持在设备上用 `MLUpdateTask` 更新可更新模型。([Apple Developer][9])
-但 MVP 用线性 ranker 更可控：
+后续如果要做个性化，先用线性 ranker 会比 Core ML on-device training 更可控：
 
 ```text
 更容易 debug
@@ -896,6 +935,8 @@ small MLP Core ML updatable model
 ---
 
 # 10. 最终排序公式
+
+本节是 post-MVP 排序方向。v0.1 使用 `docs/MVP.md` 中的简单公式：基础清晰度、曝光、对比度、人脸基础信号和简单构图规则；不使用 `aesthetic_score`、`user_preference_score` 或 CLIP embedding。
 
 ## 10.1 通用模式
 
@@ -946,10 +987,10 @@ final_score =
 
 ## 10.5 删除候选规则
 
-不是低分就删。删除候选必须更保守：
+不是低分就忽略。建议忽略必须更保守：
 
 ```text
-delete_candidate if:
+ignore_candidate if:
 - same group has clearly better photo
 - photo is duplicate or near duplicate
 - severe blur
@@ -960,7 +1001,7 @@ delete_candidate if:
 避免：
 
 ```text
-AI 觉得不好看就建议删除
+AI 觉得不好看就建议忽略
 ```
 
 这会伤害信任。
@@ -1018,7 +1059,7 @@ func explain(winner: Photo, losers: [Photo]) -> [Reason] {
 ```
 
 ```text
-建议删除：
+建议忽略：
 和第 6 张非常相似，但脸部略虚、眼睛半闭。
 ```
 
@@ -1037,8 +1078,9 @@ func explain(winner: Photo, losers: [Photo]) -> [Reason] {
 | ----: | ----------- |
 |  20 张 | 10～20 秒内出结果 |
 |  50 张 | 30～60 秒     |
-| 100 张 | 1～2 分钟      |
-| 200 张 | 允许分批，显示进度   |
+|  80 张 | 2 分钟内出结果   |
+| 100 张 | post-MVP 目标 |
+| 200 张 | post-MVP 分批处理 |
 
 ## 12.2 处理顺序
 
@@ -1108,13 +1150,16 @@ func analyze(session: PickSession) async throws -> PickResult {
 ```text
 thumbnail loading: max 4
 Vision requests: max 2
-Core ML inference: max 1～2
-database writes: single writer actor
+Core ML inference future: max 1～2
+file writes: serial
+database writes future: single writer actor
 ```
 
 ---
 
 # 14. Model Package 设计
+
+Post-MVP only. v0.1 不随包发布自定义 Core ML 模型。
 
 ## 14.1 Bundle 模型
 
@@ -1169,29 +1214,32 @@ Vision FeaturePrint
 Vision face detection / landmarks / capture quality
 blur score
 exposure score
-NIMA-small Core ML
 rule-based composition
-local pairwise ranker
+override event recording
 ```
 
 ## v0.1 不做
 
 ```text
+NIMA-small Core ML
+MobileCLIP / CLIP runtime
 MUSIQ runtime
-full CLIP runtime
 cloud VLM explanation
 BRISQUE OpenCV dependency
 Core ML on-device training
+local pairwise ranker
 RAW / XMP / Lightroom workflow
 ```
 
 ## v0.2 加
 
 ```text
-MobileCLIP image encoder
-CLIP aesthetic MLP
-CompositionLite multi-head model
+evaluate NIMA-small Core ML
+evaluate MobileCLIP image encoder
+evaluate CLIP aesthetic MLP
+evaluate CompositionLite multi-head model
 better scene classifier
+local pairwise ranker if override data is enough
 ```
 
 ## v0.3 加
@@ -1279,7 +1327,8 @@ cropping_completeness
 ```text
 所有照片分析均在本机完成。
 照片不会上传。
-个人挑片偏好只保存在本机。
+用户改选记录只保存在本机。
+v0.1 不训练个人偏好模型。
 ```
 
 ## 17.2 数据最小化
@@ -1287,12 +1336,12 @@ cropping_completeness
 保存：
 
 ```text
-PHAsset localIdentifier
+selected photo identifier if available
 缩略图缓存 optional
 feature vectors
 scores
 group decision
-preference events
+override events
 ```
 
 不保存：
@@ -1327,7 +1376,7 @@ preference events
 ```text
 推荐保留：大图
 备选：小图
-建议删除：折叠
+建议忽略：折叠
 理由：一句话
 操作：确认 / 改选 / 跳过
 ```
@@ -1339,9 +1388,9 @@ MVP 不直接删除系统相册照片。
 只做：
 
 ```text
-建议删除列表
-导出列表
-用户手动进入系统相册处理
+建议忽略列表
+推荐保留列表
+不触碰系统相册删除能力
 ```
 
 后续如果做删除，必须二次确认，并使用 Photos 权限。
@@ -1367,7 +1416,7 @@ MVP 不直接删除系统相册照片。
 ```text
 best
 backup
-delete_candidate
+ignore_candidate
 reason tags
 ```
 
@@ -1376,7 +1425,7 @@ reason tags
 ```text
 Top-1 命中率
 Top-3 命中率
-删除候选误伤率
+建议忽略误伤率
 平均处理耗时
 峰值内存
 机身发热
@@ -1386,10 +1435,10 @@ Top-3 命中率
 最重要的是：
 
 ```text
-删除候选误伤率
+建议忽略误伤率
 ```
 
-宁可少建议删除，也不能错删好图。
+宁可少建议忽略，也不能把明显好图放进忽略列表。
 
 ---
 
@@ -1399,9 +1448,9 @@ Top-3 命中率
 
 ```text
 PhotosPicker 导入
-PHAsset snapshot
+SelectedPhotoData snapshot
 缩略图展示
-session 数据落库
+session 数据保存
 ```
 
 ## Milestone 2：Basic Quality
@@ -1431,6 +1480,8 @@ Vision FeaturePrint
 
 ## Milestone 5：Aesthetic Model
 
+Post-MVP milestone.
+
 ```text
 NIMA-small Core ML
 aesthetic score 融入排序
@@ -1445,6 +1496,8 @@ reason codes
 ```
 
 ## Milestone 7：Preference Learning
+
+Post-MVP milestone.
 
 ```text
 用户改选事件
@@ -1461,12 +1514,12 @@ local linear ranker
 
 ```text
 1. SwiftUI + PhotosPicker 跑通挑片 session
-2. Vision FeaturePrint 做相似分组
+2. PhotosPickerItem / Transferable / downsampling 跑通图片输入
 3. blur / exposure / face quality 做硬质量排序
-4. NIMA-small 做审美 baseline
+4. Vision FeaturePrint 做相似分组
 5. rule-based composition 做解释增强
-6. 用户改选数据做 pairwise preference
-7. 后续再引入 MobileCLIP / CADB / PARA / MUSIQ distilled student
+6. 用户改选只影响当前 session，并记录 override event
+7. 后续再评估 NIMA / MobileCLIP / CADB / PARA / MUSIQ distilled student / pairwise ranker
 ```
 
 最小可用版本的核心能力应该是：
@@ -1477,27 +1530,26 @@ App 自动分成 18 组
 每组给我推荐 1 张最好
 告诉我为什么
 我可以快速改选
-App 下次更懂我
 ```
 
 这才是产品壁垒。
 不是模型最先进，而是**本地、快、可信、能减少用户纠结**。
 
-[1]: https://developer.apple.com/la/videos/play/wwdc2020/10652/?utm_source=chatgpt.com "Meet the new Photos picker - WWDC20 - Videos"
-[2]: https://developer.apple.com/documentation/photos/phimagemanager?utm_source=chatgpt.com "PHImageManager | Apple Developer Documentation"
-[3]: https://developer.apple.com/documentation/vision/vngenerateimagefeatureprintrequest?utm_source=chatgpt.com "VNGenerateImageFeaturePrintR..."
-[4]: https://github.com/iamsingularity/WWDC-2019-Session-Notes/blob/master/README.md?utm_source=chatgpt.com "WWDC-2019-Session-Notes/README.md at master"
-[5]: https://developer.apple.com/machine-learning/core-ml/?utm_source=chatgpt.com "Core ML - Machine Learning"
-[6]: https://developer.apple.com/documentation/accelerate/vimage-library?utm_source=chatgpt.com "vImage | Apple Developer Documentation"
-[7]: https://github.com/groue/GRDB.swift?utm_source=chatgpt.com "groue/GRDB.swift: A toolkit for SQLite databases, with a ..."
-[8]: https://developer.apple.com/documentation/backgroundtasks?utm_source=chatgpt.com "Background Tasks | Apple Developer Documentation"
-[9]: https://developer.apple.com/documentation/CoreML/personalizing-a-model-with-on-device-updates?utm_source=chatgpt.com "Personalizing a Model with On-Device Updates"
-[10]: https://developer.apple.com/documentation/PhotoKit/delivering-an-enhanced-privacy-experience-in-your-photos-app?utm_source=chatgpt.com "Delivering an Enhanced Privacy Experience in Your ..."
-[11]: https://swiftpackageindex.com/groue/GRDB.swift/v7.10.0/documentation/grdb?utm_source=chatgpt.com "GRDB | Documentation"
-[12]: https://www.researchgate.net/publication/379379459_The_Inter-Relationship_Between_Photographic_Aesthetics_and_Technical_Quality?utm_source=chatgpt.com "The Inter-Relationship Between Photographic Aesthetics ..."
-[13]: https://research.google/pubs/nima-neural-image-assessment/?utm_source=chatgpt.com "NIMA: Neural Image Assessment"
-[14]: https://github.com/apple/coremltools/?utm_source=chatgpt.com "apple/coremltools: Core ML tools contain supporting ..."
-[15]: https://machinelearning.apple.com/research/mobileclip?utm_source=chatgpt.com "MobileCLIP: Fast Image-Text Models through Multi-Modal ..."
-[16]: https://dl.acm.org/doi/10.1145/3757377.3763896?utm_source=chatgpt.com "Cut2Next: Generating Next Shot via In-Context Tuning"
-[17]: https://github.com/bcmi/Image-Composition-Assessment-Dataset-CADB?utm_source=chatgpt.com "bcmi/Image-Composition-Assessment-Dataset-CADB"
-[18]: https://arxiv.org/abs/2203.16754?utm_source=chatgpt.com "Personalized Image Aesthetics Assessment with Rich Attributes"
+[1]: https://developer.apple.com/documentation/photosui/photospicker "PhotosPicker | Apple Developer Documentation"
+[2]: https://developer.apple.com/documentation/photos/phimagemanager "PHImageManager | Apple Developer Documentation"
+[3]: https://developer.apple.com/documentation/vision/vngenerateimagefeatureprintrequest "VNGenerateImageFeaturePrintRequest | Apple Developer Documentation"
+[4]: https://developer.apple.com/documentation/vision/vndetectfacecapturequalityrequest "VNDetectFaceCaptureQualityRequest | Apple Developer Documentation"
+[5]: https://developer.apple.com/machine-learning/core-ml/ "Core ML - Machine Learning"
+[6]: https://developer.apple.com/documentation/accelerate/vimage-library "vImage | Apple Developer Documentation"
+[7]: https://github.com/groue/GRDB.swift "groue/GRDB.swift"
+[8]: https://developer.apple.com/documentation/backgroundtasks "Background Tasks | Apple Developer Documentation"
+[9]: https://developer.apple.com/documentation/coreml/personalizing-a-model-with-on-device-updates "Personalizing a Model with On-Device Updates"
+[10]: https://developer.apple.com/documentation/photokit/delivering-an-enhanced-privacy-experience-in-your-photos-app "Delivering an Enhanced Privacy Experience in Your Photos App"
+[11]: https://swiftpackageindex.com/groue/GRDB.swift/documentation/grdb "GRDB | Documentation"
+[12]: https://docs.opencv.org/4.x/d8/d99/classcv_1_1quality_1_1QualityBRISQUE.html "cv::quality::QualityBRISQUE"
+[13]: https://research.google/pubs/nima-neural-image-assessment/ "NIMA: Neural Image Assessment"
+[14]: https://github.com/apple/coremltools "apple/coremltools"
+[15]: https://machinelearning.apple.com/research/mobileclip "MobileCLIP: Fast Image-Text Models through Multi-Modal Reinforced Training"
+[16]: https://research.google/pubs/musiq-multi-scale-image-quality-transformer/ "MUSIQ: Multi-scale Image Quality Transformer"
+[17]: https://github.com/bcmi/Image-Composition-Assessment-Dataset-CADB "bcmi/Image-Composition-Assessment-Dataset-CADB"
+[18]: https://arxiv.org/abs/2203.16754 "Personalized Image Aesthetics Assessment with Rich Attributes"

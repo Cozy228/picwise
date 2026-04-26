@@ -953,7 +953,7 @@ Thumbnail disk cache
 Feature binary cache
 ```
 
-如果你预计很快进入 v0.2，可以直接上 SQLite + GRDB。GRDB 是 Swift 的 SQLite toolkit，适合 App 本地数据库、迁移和并发访问。([pointfree.co][6])
+如果你预计很快进入 v0.2，可以直接上 SQLite + GRDB。GRDB 是 Swift 的 SQLite toolkit，适合 App 本地数据库、迁移和并发访问。([Swift Package Index][6])
 
 ## 7.2 数据保存范围
 
@@ -1219,9 +1219,9 @@ Picwise helps you choose the best shot from similar photos.
 
 其他所有东西都后置。
 
-[1]: https://developer.apple.com/documentation/PhotosUI/PhotosPicker?utm_source=chatgpt.com "PhotosPicker | Apple Developer Documentation"
-[2]: https://developer.apple.com/documentation/coreml/mlcomputedeviceprotocol?utm_source=chatgpt.com "MLComputeDeviceProtocol"
-[3]: https://developer.apple.com/documentation/accelerate/vimage-library?utm_source=chatgpt.com "vImage | Apple Developer Documentation"
-[4]: https://developer.apple.com/documentation/vision/vndetectfacecapturequalityrequest?utm_source=chatgpt.com "VNDetectFaceCaptureQualityRe..."
-[5]: https://developer.apple.com/documentation/vision/vngenerateimagefeatureprintrequest?utm_source=chatgpt.com "VNGenerateImageFeaturePrintR..."
-[6]: https://www.pointfree.co/collections/livestreams/livestreams/ep313-point-free-live-sqlitedata?utm_source=chatgpt.com "Video #313: Point-Free Live: SQLiteData"
+[1]: https://developer.apple.com/documentation/photosui/photospicker "PhotosPicker | Apple Developer Documentation"
+[2]: https://developer.apple.com/machine-learning/core-ml/ "Core ML - Machine Learning"
+[3]: https://developer.apple.com/documentation/accelerate/vimage-library "vImage | Apple Developer Documentation"
+[4]: https://developer.apple.com/documentation/vision/vndetectfacecapturequalityrequest "VNDetectFaceCaptureQualityRequest | Apple Developer Documentation"
+[5]: https://developer.apple.com/documentation/vision/vngenerateimagefeatureprintrequest "VNGenerateImageFeaturePrintRequest | Apple Developer Documentation"
+[6]: https://swiftpackageindex.com/groue/GRDB.swift/documentation/grdb "GRDB | Documentation"
