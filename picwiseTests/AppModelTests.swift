@@ -38,4 +38,25 @@ struct AppModelTests {
         #expect(model.selectionWarning == nil)
         #expect(model.screen == .analyzing)
     }
+
+    @Test @MainActor func setBestUpdatesKeepListProjection() {
+        let oldBest = UUID()
+        let newBest = UUID()
+        let groupID = UUID()
+        let model = AppModel()
+        model.finishAnalysis(groups: [
+            RankedGroup(
+                id: groupID,
+                group: PhotoGroup(id: groupID, assetIDs: [oldBest, newBest], groupType: .similar),
+                assets: [
+                    RankedAsset(assetID: oldBest, score: 0.9, decision: .keep, reasonCodes: []),
+                    RankedAsset(assetID: newBest, score: 0.8, decision: .ignore, reasonCodes: [])
+                ]
+            )
+        ])
+
+        model.setBest(assetID: newBest, inGroupID: groupID)
+
+        #expect(model.keepSummary.keepAssetIDs == [newBest])
+    }
 }

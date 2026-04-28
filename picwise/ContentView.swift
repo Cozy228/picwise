@@ -28,9 +28,17 @@ struct AppShellView: View {
                     model.cancelAnalysis()
                 })
             case .groups:
-                GroupListView(groups: model.rankedGroups)
+                GroupListView(
+                    groups: model.rankedGroups,
+                    showKeepList: {
+                        model.showKeepList()
+                    },
+                    setBest: { assetID, groupID in
+                        model.setBest(assetID: assetID, inGroupID: groupID)
+                    }
+                )
             case .keepList:
-                KeepListView(summary: PickResultProjection.project(groups: model.rankedGroups, overrides: []))
+                KeepListView(summary: model.keepSummary)
             }
         }
     }

@@ -5,7 +5,9 @@ enum PickResultOverride: Equatable, Codable {
 }
 
 struct PickResultSummary: Equatable {
+    let groupCount: Int
     let keepAssetIDs: [UUID]
+    let backupAssetIDs: [UUID]
 }
 
 enum PickResultProjection {
@@ -26,6 +28,20 @@ enum PickResultProjection {
             }?.assetID
         }
 
-        return PickResultSummary(keepAssetIDs: keepAssetIDs)
+        let backupAssetIDs = groups.flatMap { group in
+            group.assets.compactMap { asset -> UUID? in
+                guard asset.decision == .backup else { return nil }
+                if overrideByGroupID[group.id] == asset.assetID {
+                    return nil
+                }
+                return asset.assetID
+            }
+        }
+
+        return PickResultSummary(
+            groupCount: groups.count,
+            keepAssetIDs: keepAssetIDs,
+            backupAssetIDs: backupAssetIDs
+        )
     }
 }

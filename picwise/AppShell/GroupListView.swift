@@ -2,11 +2,13 @@ import SwiftUI
 
 struct GroupListView: View {
     let groups: [RankedGroup]
+    let showKeepList: () -> Void
+    let setBest: (UUID, UUID) -> Void
 
     var body: some View {
         List(groups) { group in
             NavigationLink {
-                GroupDetailView(group: group)
+                GroupDetailView(group: group, setBest: setBest)
             } label: {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(groupTitle(group))
@@ -19,6 +21,13 @@ struct GroupListView: View {
             }
         }
         .navigationTitle("Groups")
+        .toolbar {
+            Button {
+                showKeepList()
+            } label: {
+                Label("Keep List", systemImage: "checklist")
+            }
+        }
     }
 
     private func groupTitle(_ group: RankedGroup) -> String {

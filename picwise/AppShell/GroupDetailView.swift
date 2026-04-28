@@ -2,6 +2,7 @@ import SwiftUI
 
 struct GroupDetailView: View {
     let group: RankedGroup
+    let setBest: (UUID, UUID) -> Void
 
     var body: some View {
         ScrollView {
@@ -26,6 +27,12 @@ struct GroupDetailView: View {
                                 Text(String(format: "%.2f", asset.score))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
+                                Button {
+                                    setBest(asset.assetID, group.id)
+                                } label: {
+                                    Label("Set as Best", systemImage: "checkmark.circle")
+                                }
+                                .buttonStyle(.bordered)
                             }
                         }
                     }
