@@ -8,22 +8,20 @@
 import XCTest
 
 final class picwiseUITestsLaunchTests: XCTestCase {
-    private let runLaunchSmokeTestsMarker = "/tmp/picwise-run-ui-launch-tests"
-
     override func setUpWithError() throws {
         continueAfterFailure = false
     }
 
     @MainActor
-    func testLaunchWhenEnabled() throws {
-        try XCTSkipUnless(
-            FileManager.default.fileExists(atPath: runLaunchSmokeTestsMarker),
-            "Create \(runLaunchSmokeTestsMarker) to run launch smoke tests."
-        )
-
+    func testHomeScreenShowsCoreMVPOnly() throws {
         let app = XCUIApplication()
         app.launch()
 
-        XCTAssertTrue(app.staticTexts["Hello, world!"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["Start Picking"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["Select photos. Picwise finds similar shots and recommends the best ones on your device."].exists)
+        XCTAssertTrue(app.buttons["Privacy"].exists)
+        XCTAssertTrue(app.buttons["Clear Local Data"].exists)
+        XCTAssertFalse(app.staticTexts["Filters"].exists)
+        XCTAssertFalse(app.staticTexts["Retouch"].exists)
     }
 }
