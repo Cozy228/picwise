@@ -18,6 +18,52 @@ struct VisionAdapterContractTests {
     }
 }
 
+struct AnalysisPipelineTests {
+    @Test func reportsProcessedCountForEachLoadedAsset() async throws {
+        let assets = (0..<3).map { index in
+            PickAsset(
+                id: UUID(),
+                sourceIdentifier: "\(index)",
+                originalFilename: nil,
+                width: 100,
+                height: 100,
+                creationDate: Date(timeIntervalSince1970: TimeInterval(index))
+            )
+        }
+        let pipeline = AnalysisPipeline(analyzers: .stub())
+        var progressValues: [AnalysisProgress] = []
+
+        _ = try await pipeline.run(
+            assets: assets,
+            imageDataByAssetID: Dictionary(uniqueKeysWithValues: assets.map { ($0.id, Data("image".utf8)) })
+        ) { progress in
+            progressValues.append(progress)
+        }
+
+        #expect(progressValues.map(\.processedCount) == [1, 2, 3])
+    }
+
+    @Test func cancellationThrowsCancellationError() async throws {
+        let pipeline = AnalysisPipeline(analyzers: .slowStub())
+        let asset = PickAsset(
+            id: UUID(),
+            sourceIdentifier: nil,
+            originalFilename: nil,
+            width: 1,
+            height: 1,
+            creationDate: nil
+        )
+        let task = Task {
+            try await pipeline.run(assets: [asset], imageDataByAssetID: [:]) { _ in }
+        }
+        task.cancel()
+
+        await #expect(throws: CancellationError.self) {
+            try await task.value
+        }
+    }
+}
+
 private struct FailingFeaturePrintExtractor: FeaturePrintExtracting {
     func extractFeaturePrint(from imageData: Data) async -> VNFeaturePrintObservation? {
         nil
