@@ -171,7 +171,7 @@ App
 
 ```text
 Minimum iOS: 17
-Target iOS: 18 / 19
+Project deployment target: iOS 17.0
 ```
 
 原因：
