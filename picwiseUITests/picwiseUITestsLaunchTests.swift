@@ -24,4 +24,21 @@ final class picwiseUITestsLaunchTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Filters"].exists)
         XCTAssertFalse(app.staticTexts["Retouch"].exists)
     }
+
+    @MainActor
+    func testPickingCanOpenAndCancelWithoutLeavingHome() throws {
+        let app = XCUIApplication()
+        app.launch()
+
+        XCTAssertTrue(app.buttons["Start Picking"].waitForExistence(timeout: 3))
+        app.buttons["Start Picking"].tap()
+
+        let cancelButton = app.buttons["Cancel"].firstMatch
+        XCTAssertTrue(cancelButton.waitForExistence(timeout: 5))
+        cancelButton.tap()
+
+        XCTAssertTrue(app.buttons["Start Picking"].waitForExistence(timeout: 3))
+        app.buttons["Clear Local Data"].tap()
+        XCTAssertTrue(app.buttons["Start Picking"].exists)
+    }
 }
