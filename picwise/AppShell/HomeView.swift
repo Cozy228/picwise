@@ -1,7 +1,9 @@
 import SwiftUI
+import PhotosUI
 
 struct HomeView: View {
     let model: AppModel
+    @State private var selectedItems: [PhotosPickerItem] = []
 
     var body: some View {
         ScrollView {
@@ -15,10 +17,13 @@ struct HomeView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 12) {
-                    Button("Start Picking") {
-                        model.startAnalyzing()
+                    PhotosPicker(selection: $selectedItems, matching: .images) {
+                        Text("Start Picking")
                     }
                     .buttonStyle(.borderedProminent)
+                    .onChange(of: selectedItems) { _, newItems in
+                        model.validateSelection(count: newItems.count)
+                    }
 
                     if let selectionWarning = model.selectionWarning {
                         Text(selectionWarningText(selectionWarning))

@@ -20,6 +20,21 @@ final class AppModel {
         screen = .analyzing
     }
 
+    func validateSelection(count: Int) {
+        let result = SelectionPolicy().validateSelection(count: count)
+        switch result {
+        case .accepted:
+            selectionWarning = nil
+            startAnalyzing()
+        case .tooFew:
+            selectionWarning = result
+            screen = .home
+        case .tooManyRecommended:
+            selectionWarning = result
+            startAnalyzing()
+        }
+    }
+
     func finishAnalysis(groups: [RankedGroup]) {
         rankedGroups = groups
         screen = .groups

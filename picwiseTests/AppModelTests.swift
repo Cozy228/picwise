@@ -20,4 +20,22 @@ struct AppModelTests {
         model.cancelAnalysis()
         #expect(model.screen == .home)
     }
+
+    @Test @MainActor func fewerThanTenSelectedPhotosShowsValidationWarning() {
+        let model = AppModel()
+
+        model.validateSelection(count: 9)
+
+        #expect(model.selectionWarning == .tooFew(minimum: 10))
+        #expect(model.screen == .home)
+    }
+
+    @Test @MainActor func validSelectionStartsAnalysis() {
+        let model = AppModel()
+
+        model.validateSelection(count: 10)
+
+        #expect(model.selectionWarning == nil)
+        #expect(model.screen == .analyzing)
+    }
 }
