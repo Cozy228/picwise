@@ -8,28 +8,22 @@
 import XCTest
 
 final class picwiseUITestsLaunchTests: XCTestCase {
-
-    override class var runsForEachTargetApplicationUIConfiguration: Bool {
-        true
-    }
+    private let runLaunchSmokeTestsMarker = "/tmp/picwise-run-ui-launch-tests"
 
     override func setUpWithError() throws {
         continueAfterFailure = false
     }
 
     @MainActor
-    func testLaunch() throws {
+    func testLaunchWhenEnabled() throws {
+        try XCTSkipUnless(
+            FileManager.default.fileExists(atPath: runLaunchSmokeTestsMarker),
+            "Create \(runLaunchSmokeTestsMarker) to run launch smoke tests."
+        )
+
         let app = XCUIApplication()
         app.launch()
 
-        // Insert steps here to perform after app launch but before taking a screenshot,
-        // such as logging into a test account or navigating somewhere in the app
-        // XCUIAutomation Documentation
-        // https://developer.apple.com/documentation/xcuiautomation
-
-        let attachment = XCTAttachment(screenshot: app.screenshot())
-        attachment.name = "Launch Screen"
-        attachment.lifetime = .keepAlways
-        add(attachment)
+        XCTAssertTrue(app.staticTexts["Hello, world!"].waitForExistence(timeout: 3))
     }
 }

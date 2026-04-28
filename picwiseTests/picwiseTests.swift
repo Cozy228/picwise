@@ -1,19 +1,12 @@
-//
-//  picwiseTests.swift
-//  picwiseTests
-//
-//  Created by Ziyu Cai on 2026/4/27.
-//
-
+import Foundation
 import Testing
 @testable import picwise
 
-struct picwiseTests {
+struct PicwiseSmokeTests {
 
-    @Test func example() async throws {
-        // Write your test here and use APIs like `#expect(...)` to check expected conditions.
-        // Swift Testing Documentation
-        // https://developer.apple.com/documentation/testing
+    @Test("Unit tests run inside the Picwise app host")
+    func unitTestsRunInsidePicwiseAppHost() throws {
+        let bundleIdentifier = try #require(Bundle.main.bundleIdentifier)
+        #expect(bundleIdentifier == "com.ziyu.picwise")
     }
-
 }
