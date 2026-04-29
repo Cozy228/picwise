@@ -36,68 +36,90 @@ nonisolated struct AnalysisPipeline: Sendable {
         imageDataByAssetID: [UUID: Data],
         onProgress: @MainActor (AnalysisProgress) -> Void
         ) async throws -> [RankedGroup] {
-        var features: [PhotoFeature] = []
-        var featurePrintByAssetID: [UUID: FeaturePrintDescriptor] = [:]
+        await analyzers.featurePrintExtractor.clearCachedFeaturePrints()
+        do {
+            var features: [PhotoFeature] = []
+            var featurePrintByAssetID: [UUID: FeaturePrintDescriptor] = [:]
 
-        for asset in assets {
-            try Task.checkCancellation()
-            let imageData = imageDataByAssetID[asset.id] ?? Data()
-            let basic = try await analyzers.basicQualityAnalyzer.analyze(imageData: imageData)
-            let face = await analyzers.faceAnalyzer.analyzeFace(imageData: imageData)
-            let featurePrint = await analyzers.featurePrintExtractor.extractFeaturePrint(from: imageData)
-            if let featurePrint {
-                featurePrintByAssetID[asset.id] = featurePrint
+            for asset in assets {
+                try Task.checkCancellation()
+                let imageData = imageDataByAssetID[asset.id] ?? Data()
+                let basic = try await analyzers.basicQualityAnalyzer.analyze(imageData: imageData)
+                let face = await analyzers.faceAnalyzer.analyzeFace(imageData: imageData)
+                let featurePrint = await analyzers.featurePrintExtractor.extractFeaturePrint(
+                    from: imageData,
+                    assetID: asset.id
+                )
+                if let featurePrint {
+                    featurePrintByAssetID[asset.id] = featurePrint
+                }
+
+                features.append(PhotoFeature(
+                    assetID: asset.id,
+                    blurScore: basic.blurScore,
+                    exposureScore: basic.exposureScore,
+                    contrastScore: basic.contrastScore,
+                    faceCount: face.faceCount,
+                    faceQuality: face.faceQuality,
+                    eyeOpenScore: face.eyeOpenScore,
+                    featurePrintData: featurePrint?.data,
+                    createdAt: Date()
+                ))
+
+                await onProgress(AnalysisProgress(
+                    processedCount: features.count,
+                    totalCount: assets.count,
+                    message: "Analyzing on device..."
+                ))
             }
 
-            features.append(PhotoFeature(
-                assetID: asset.id,
-                blurScore: basic.blurScore,
-                exposureScore: basic.exposureScore,
-                contrastScore: basic.contrastScore,
-                faceCount: face.faceCount,
-                faceQuality: face.faceQuality,
-                eyeOpenScore: face.eyeOpenScore,
-                featurePrintData: featurePrint?.data,
-                createdAt: Date()
-            ))
-
-            await onProgress(AnalysisProgress(
-                processedCount: features.count,
-                totalCount: assets.count,
-                message: "Analyzing on device..."
-            ))
+            let groupingEngine = SimilarityGroupingEngine(timeBucketGap: 30, featureDistanceThreshold: 0.35)
+            let distances = await featureDistances(
+                assets: assets,
+                featurePrintByAssetID: featurePrintByAssetID,
+                timeBucketGap: groupingEngine.timeBucketGap
+            )
+            let groups = groupingEngine.group(assets: assets, distances: distances)
+            await analyzers.featurePrintExtractor.clearCachedFeaturePrints()
+            return groups.map { analyzers.rankingEngine.rank(group: $0, features: features) }
+        } catch {
+            await analyzers.featurePrintExtractor.clearCachedFeaturePrints()
+            throw error
         }
-
-        let distances = await featureDistances(assets: assets, featurePrintByAssetID: featurePrintByAssetID)
-        let groups = SimilarityGroupingEngine(timeBucketGap: 30, featureDistanceThreshold: 0.35)
-            .group(assets: assets, distances: distances)
-        return groups.map { analyzers.rankingEngine.rank(group: $0, features: features) }
     }
 
     private func featureDistances(
         assets: [PickAsset],
-        featurePrintByAssetID: [UUID: FeaturePrintDescriptor]
+        featurePrintByAssetID: [UUID: FeaturePrintDescriptor],
+        timeBucketGap: TimeInterval
     ) async -> [FeatureDistanceKey: Float] {
         var distances: [FeatureDistanceKey: Float] = [:]
-        for lhsIndex in assets.indices {
-            for rhsIndex in assets.index(after: lhsIndex)..<assets.endIndex {
-                let lhs = assets[lhsIndex]
-                let rhs = assets[rhsIndex]
-                guard
-                    let lhsFeaturePrint = featurePrintByAssetID[lhs.id],
-                    let rhsFeaturePrint = featurePrintByAssetID[rhs.id]
-                else {
-                    continue
-                }
+        let sortedAssets = assets.sorted {
+            ($0.creationDate ?? .distantPast) < ($1.creationDate ?? .distantPast)
+        }
+        for lhsIndex in sortedAssets.indices {
+            let rhsIndex = sortedAssets.index(after: lhsIndex)
+            guard rhsIndex < sortedAssets.endIndex else { break }
 
-                let key = FeatureDistanceKey(lhs.id, rhs.id)
-                if let distance = await analyzers.featurePrintExtractor.distance(
-                    between: lhsFeaturePrint,
-                    and: rhsFeaturePrint,
-                    assetPair: key
-                ) {
-                    distances[key] = distance
-                }
+            let lhs = sortedAssets[lhsIndex]
+            let rhs = sortedAssets[rhsIndex]
+            let timeDistance = abs((rhs.creationDate ?? .distantPast)
+                .timeIntervalSince(lhs.creationDate ?? .distantPast))
+            guard timeDistance <= timeBucketGap else { continue }
+            guard
+                let lhsFeaturePrint = featurePrintByAssetID[lhs.id],
+                let rhsFeaturePrint = featurePrintByAssetID[rhs.id]
+            else {
+                continue
+            }
+
+            let key = FeatureDistanceKey(lhs.id, rhs.id)
+            if let distance = await analyzers.featurePrintExtractor.distance(
+                between: lhsFeaturePrint,
+                and: rhsFeaturePrint,
+                assetPair: key
+            ) {
+                distances[key] = distance
             }
         }
         return distances

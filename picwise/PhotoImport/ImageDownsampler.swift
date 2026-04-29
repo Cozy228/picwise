@@ -2,6 +2,17 @@ import ImageIO
 import UIKit
 
 actor ImageDownsampler {
+    func downsampleData(
+        data: Data,
+        maxPixelSize: CGFloat,
+        compressionQuality: CGFloat = 0.82
+    ) async throws -> Data? {
+        guard let image = try await downsample(data: data, maxPixelSize: maxPixelSize) else {
+            return nil
+        }
+        return image.jpegData(compressionQuality: compressionQuality) ?? image.pngData()
+    }
+
     func downsample(data: Data, maxPixelSize: CGFloat) async throws -> UIImage? {
         try Task.checkCancellation()
 

@@ -1,5 +1,6 @@
 import Testing
 import Foundation
+import UIKit
 @testable import picwise
 
 struct AppModelTests {
@@ -84,6 +85,32 @@ struct AppModelTests {
         #expect(model.progress.totalCount == 10)
         #expect(model.rankedGroups.isEmpty == false)
         #expect(model.thumbnailDataByAssetID.count == 10)
+    }
+
+    @Test @MainActor func loadedPhotosStoreDownsampledThumbnailData() async throws {
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        let model = AppModel(
+            analysisPipeline: AnalysisPipeline(analyzers: .stub()),
+            sessionStore: SessionStore(directory: directory.appending(path: "sessions")),
+            preferenceEventStore: PreferenceEventStore(directory: directory.appending(path: "preferences")),
+            cacheStore: CacheStore(directory: directory)
+        )
+        let originalData = try SyntheticImageFactory.jpegData(width: 1200, height: 800, color: .red)
+        let photos = (0..<10).map { index in
+            SelectedPhotoLoadResult(
+                id: UUID(),
+                filename: "\(index).jpg",
+                data: originalData,
+                errorDescription: nil
+            )
+        }
+
+        try await model.analyzeLoadedPhotos(photos)
+
+        let firstThumbnailData = try #require(model.thumbnailDataByAssetID[photos[0].id])
+        let firstThumbnail = try #require(UIImage(data: firstThumbnailData))
+        #expect(firstThumbnailData.count < originalData.count)
+        #expect(max(firstThumbnail.size.width, firstThumbnail.size.height) <= 256)
     }
 
     @Test @MainActor func clearLocalDataRemovesPersistedSession() async throws {

@@ -26,6 +26,7 @@ final class AppModel {
     private let sessionStore: SessionStore
     private let preferenceEventStore: PreferenceEventStore
     private let cacheStore: CacheStore
+    private let imageDownsampler = ImageDownsampler()
     private var analysisTask: Task<Void, Never>?
 
     var keepSummary: PickResultSummary {
@@ -112,7 +113,7 @@ final class AppModel {
         let imageDataByAssetID = Dictionary(uniqueKeysWithValues: loadedWithData.map { result in
             (result.id, result.data ?? Data())
         })
-        thumbnailDataByAssetID = imageDataByAssetID
+        thumbnailDataByAssetID = try await makeThumbnailDataByAssetID(from: loadedWithData)
 
         try await sessionStore.save(session: PickSession(
             id: sessionID,
@@ -227,6 +228,19 @@ final class AppModel {
         )
     }
 
+    private func makeThumbnailDataByAssetID(from loadedPhotos: [SelectedPhotoLoadResult]) async throws -> [UUID: Data] {
+        var thumbnailDataByAssetID: [UUID: Data] = [:]
+        for photo in loadedPhotos {
+            try Task.checkCancellation()
+            guard let data = photo.data else { continue }
+            thumbnailDataByAssetID[photo.id] = try await imageDownsampler.downsampleData(
+                data: data,
+                maxPixelSize: Self.thumbnailMaxPixelSize
+            ) ?? data
+        }
+        return thumbnailDataByAssetID
+    }
+
     private func persistPreferenceEvent(
         groupID: UUID,
         assetID: UUID,
@@ -254,4 +268,6 @@ final class AppModel {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appending(path: "Picwise")
     }
+
+    private static let thumbnailMaxPixelSize: CGFloat = 256
 }

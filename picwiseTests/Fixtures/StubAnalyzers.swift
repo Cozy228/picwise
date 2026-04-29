@@ -49,8 +49,8 @@ private struct StubFaceAnalyzer: FaceAnalyzing {
 struct StubFeaturePrintExtractor: FeaturePrintExtracting {
     var distances: [FeatureDistanceKey: Float] = [:]
 
-    func extractFeaturePrint(from imageData: Data) async -> FeaturePrintDescriptor? {
-        FeaturePrintDescriptor(data: imageData)
+    func extractFeaturePrint(from imageData: Data, assetID: UUID) async -> FeaturePrintDescriptor? {
+        FeaturePrintDescriptor(assetID: assetID, data: imageData)
     }
 
     func distance(

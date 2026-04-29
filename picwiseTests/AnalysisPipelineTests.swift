@@ -5,7 +5,7 @@ import Foundation
 struct VisionAdapterContractTests {
     @Test func featurePrintFailureFallsBackToSingleAssetFeature() async {
         let extractor: FeaturePrintExtracting = FailingFeaturePrintExtractor()
-        let result = await extractor.extractFeaturePrint(from: Data())
+        let result = await extractor.extractFeaturePrint(from: Data(), assetID: UUID())
         #expect(result == nil)
     }
 
@@ -88,6 +88,56 @@ struct AnalysisPipelineTests {
         #expect(groups.map { $0.group.assetIDs } == [[first.id, second.id], [third.id]])
     }
 
+    @Test func featurePrintDistancesOnlyRequestCurrentGroupingCandidates() async throws {
+        let assets = [
+            PickAsset(
+                id: UUID(),
+                sourceIdentifier: "first",
+                originalFilename: nil,
+                width: 100,
+                height: 100,
+                creationDate: Date(timeIntervalSince1970: 0)
+            ),
+            PickAsset(
+                id: UUID(),
+                sourceIdentifier: "second",
+                originalFilename: nil,
+                width: 100,
+                height: 100,
+                creationDate: Date(timeIntervalSince1970: 1)
+            ),
+            PickAsset(
+                id: UUID(),
+                sourceIdentifier: "third",
+                originalFilename: nil,
+                width: 100,
+                height: 100,
+                creationDate: Date(timeIntervalSince1970: 2)
+            ),
+            PickAsset(
+                id: UUID(),
+                sourceIdentifier: "fourth",
+                originalFilename: nil,
+                width: 100,
+                height: 100,
+                creationDate: Date(timeIntervalSince1970: 100)
+            )
+        ]
+        let extractor = RecordingFeaturePrintExtractor()
+        let pipeline = AnalysisPipeline(analyzers: .stub(featurePrintExtractor: extractor))
+
+        _ = try await pipeline.run(
+            assets: assets,
+            imageDataByAssetID: Dictionary(uniqueKeysWithValues: assets.map { ($0.id, Data($0.id.uuidString.utf8)) })
+        ) { _ in }
+
+        let requestedPairs = await extractor.requestedPairs
+        #expect(requestedPairs == [
+            FeatureDistanceKey(assets[0].id, assets[1].id),
+            FeatureDistanceKey(assets[1].id, assets[2].id)
+        ])
+    }
+
     @Test func cancellationThrowsCancellationError() async throws {
         let pipeline = AnalysisPipeline(analyzers: .slowStub())
         let asset = PickAsset(
@@ -110,7 +160,7 @@ struct AnalysisPipelineTests {
 }
 
 private struct FailingFeaturePrintExtractor: FeaturePrintExtracting {
-    func extractFeaturePrint(from imageData: Data) async -> FeaturePrintDescriptor? {
+    func extractFeaturePrint(from imageData: Data, assetID: UUID) async -> FeaturePrintDescriptor? {
         nil
     }
 
@@ -126,5 +176,26 @@ private struct FailingFeaturePrintExtractor: FeaturePrintExtracting {
 private struct FailingFaceAnalyzer: FaceAnalyzing {
     func analyzeFace(imageData: Data) async -> FaceFeature {
         FaceFeature(faceCount: 0, faceQuality: nil, eyeOpenScore: nil)
+    }
+}
+
+private actor RecordingFeaturePrintExtractor: FeaturePrintExtracting {
+    private var pairs: [FeatureDistanceKey] = []
+
+    var requestedPairs: [FeatureDistanceKey] {
+        pairs
+    }
+
+    func extractFeaturePrint(from imageData: Data, assetID: UUID) async -> FeaturePrintDescriptor? {
+        FeaturePrintDescriptor(assetID: assetID, data: imageData)
+    }
+
+    func distance(
+        between lhs: FeaturePrintDescriptor,
+        and rhs: FeaturePrintDescriptor,
+        assetPair: FeatureDistanceKey
+    ) async -> Float? {
+        pairs.append(assetPair)
+        return 0.1
     }
 }
