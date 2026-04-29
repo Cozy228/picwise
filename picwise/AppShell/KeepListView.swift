@@ -152,15 +152,21 @@ struct KeepListView: View {
     }
 }
 
-private struct PhotoPreviewSheet: View {
+struct PhotoPreviewSheet: View {
+    static let imageScaling: PhotoImageScaling = .fit
+
     let imageData: Data?
 
     var body: some View {
         NavigationStack {
             ZStack {
                 Color.black.ignoresSafeArea()
-                PhotoThumbnailView(imageData: imageData, size: .large)
-                    .scaledToFit()
+                PhotoThumbnailView(
+                    imageData: imageData,
+                    size: .large,
+                    imageScaling: Self.imageScaling
+                )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding()
             }
             .navigationTitle("Photo")

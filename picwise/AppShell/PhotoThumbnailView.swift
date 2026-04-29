@@ -4,6 +4,7 @@ import UIKit
 struct PhotoThumbnailView: View {
     let imageData: Data?
     var size: ThumbnailSize = .small
+    var imageScaling: PhotoImageScaling = .fill
     @State private var decodedImage: UIImage?
 
     enum ThumbnailSize {
@@ -23,9 +24,7 @@ struct PhotoThumbnailView: View {
     var body: some View {
         Group {
             if let decodedImage {
-                Image(uiImage: decodedImage)
-                    .resizable()
-                    .scaledToFill()
+                scaledImage(decodedImage)
             } else {
                 placeholder
             }
@@ -58,6 +57,17 @@ struct PhotoThumbnailView: View {
             }
     }
 
+    @ViewBuilder
+    private func scaledImage(_ image: UIImage) -> some View {
+        let image = Image(uiImage: image).resizable()
+        switch imageScaling {
+        case .fill:
+            image.scaledToFill()
+        case .fit:
+            image.scaledToFit()
+        }
+    }
+
     private var cornerRadius: CGFloat {
         switch size {
         case .small: 8
@@ -65,4 +75,9 @@ struct PhotoThumbnailView: View {
         case .large: PicwiseTheme.cardCornerRadius
         }
     }
+}
+
+enum PhotoImageScaling: Equatable, Sendable {
+    case fill
+    case fit
 }

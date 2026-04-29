@@ -22,6 +22,44 @@ struct FaceAnalyzerTests {
         #expect(centeredScore > 0.7)
     }
 
+    @Test func mainFaceQualityComesFromSelectedMainFace() throws {
+        let mainFace = FaceObservationSummary(
+            boundingBox: CGRect(x: 0.25, y: 0.2, width: 0.5, height: 0.6),
+            faceQuality: 0.2,
+            leftEye: nil,
+            rightEye: nil
+        )
+        let smallHighQualityFace = FaceObservationSummary(
+            boundingBox: CGRect(x: 0.02, y: 0.02, width: 0.1, height: 0.1),
+            faceQuality: 0.95,
+            leftEye: nil,
+            rightEye: nil
+        )
+
+        let selected = try #require(FaceObservationSelector.mainFace(in: [smallHighQualityFace, mainFace]))
+
+        #expect(selected.boundingBox == mainFace.boundingBox)
+        #expect(selected.faceQuality == 0.2)
+    }
+
+    @Test func faceQualityMatcherUsesOverlappingFaceInsteadOfHighestQualityFace() throws {
+        let mainFaceBox = CGRect(x: 0.25, y: 0.2, width: 0.5, height: 0.6)
+        let candidates = [
+            FaceQualityCandidate(
+                boundingBox: CGRect(x: 0.02, y: 0.02, width: 0.1, height: 0.1),
+                faceQuality: 0.95
+            ),
+            FaceQualityCandidate(
+                boundingBox: CGRect(x: 0.24, y: 0.2, width: 0.51, height: 0.6),
+                faceQuality: 0.2
+            )
+        ]
+
+        let quality = try #require(FaceQualityMatcher.quality(for: mainFaceBox, in: candidates))
+
+        #expect(quality == 0.2)
+    }
+
     @Test func eyeOpenEstimatorScoresOpenEyeAboveClosedEye() throws {
         let openEye = [
             CGPoint(x: 0.0, y: 0.5),

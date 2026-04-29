@@ -55,17 +55,29 @@ actor FaceAnalyzer: FaceAnalyzing {
                 return Self.neutralFaceFeature
             }
             let landmarkObservations = requests.landmarks.results ?? []
-            let quality = qualityObservations.compactMap(\.faceCaptureQuality).max()
-            let mainFace = mainFace(in: landmarkObservations)
-            let eyeOpenScore = mainFace.flatMap { observation in
-                EyeOpenEstimator.score(
+            let qualityCandidates = qualityObservations.map {
+                FaceQualityCandidate(boundingBox: $0.boundingBox, faceQuality: $0.faceCaptureQuality)
+            }
+            let faceObservations = landmarkObservations.isEmpty ? qualityObservations : landmarkObservations
+            let faceSummaries = faceObservations.map { observation in
+                FaceObservationSummary(
+                    boundingBox: observation.boundingBox,
+                    faceQuality: observation.faceCaptureQuality
+                        ?? FaceQualityMatcher.quality(for: observation.boundingBox, in: qualityCandidates),
                     leftEye: observation.landmarks?.leftEye?.normalizedPoints,
                     rightEye: observation.landmarks?.rightEye?.normalizedPoints
                 )
             }
+            let mainFace = FaceObservationSelector.mainFace(in: faceSummaries)
+            let eyeOpenScore = mainFace.flatMap { face in
+                EyeOpenEstimator.score(
+                    leftEye: face.leftEye,
+                    rightEye: face.rightEye
+                )
+            }
             return FaceFeature(
                 faceCount: qualityObservations.count,
-                faceQuality: quality,
+                faceQuality: mainFace?.faceQuality,
                 eyeOpenScore: eyeOpenScore,
                 faceSharpness: mainFace.flatMap {
                     FaceSharpnessScorer.score(cgImage: cgImage, boundingBox: $0.boundingBox)
@@ -77,7 +89,24 @@ actor FaceAnalyzer: FaceAnalyzing {
         }
     }
 
-    nonisolated private func mainFace(in observations: [VNFaceObservation]) -> VNFaceObservation? {
+    nonisolated private static let neutralFaceFeature = FaceFeature(
+        faceCount: 0,
+        faceQuality: nil,
+        eyeOpenScore: nil,
+        faceSharpness: nil,
+        compositionScore: nil
+    )
+}
+
+nonisolated struct FaceObservationSummary: Equatable, Sendable {
+    let boundingBox: CGRect
+    let faceQuality: Float?
+    let leftEye: [CGPoint]?
+    let rightEye: [CGPoint]?
+}
+
+nonisolated enum FaceObservationSelector {
+    static func mainFace(in observations: [FaceObservationSummary]) -> FaceObservationSummary? {
         observations.max { lhs, rhs in
             let lhsArea = lhs.boundingBox.width * lhs.boundingBox.height
             let rhsArea = rhs.boundingBox.width * rhs.boundingBox.height
@@ -89,19 +118,38 @@ actor FaceAnalyzer: FaceAnalyzing {
         }
     }
 
-    nonisolated private func centerDistance(_ rect: CGRect) -> CGFloat {
+    private static func centerDistance(_ rect: CGRect) -> CGFloat {
         let dx = rect.midX - 0.5
         let dy = rect.midY - 0.5
         return dx * dx + dy * dy
     }
+}
 
-    nonisolated private static let neutralFaceFeature = FaceFeature(
-        faceCount: 0,
-        faceQuality: nil,
-        eyeOpenScore: nil,
-        faceSharpness: nil,
-        compositionScore: nil
-    )
+nonisolated struct FaceQualityCandidate: Equatable, Sendable {
+    let boundingBox: CGRect
+    let faceQuality: Float?
+}
+
+nonisolated enum FaceQualityMatcher {
+    static func quality(for boundingBox: CGRect, in candidates: [FaceQualityCandidate]) -> Float? {
+        candidates
+            .compactMap { candidate -> (quality: Float, overlap: CGFloat)? in
+                guard let quality = candidate.faceQuality else { return nil }
+                return (quality, intersectionOverUnion(boundingBox, candidate.boundingBox))
+            }
+            .filter { $0.overlap >= 0.5 }
+            .max { lhs, rhs in lhs.overlap < rhs.overlap }?
+            .quality
+    }
+
+    private static func intersectionOverUnion(_ lhs: CGRect, _ rhs: CGRect) -> CGFloat {
+        let intersection = lhs.intersection(rhs)
+        guard !intersection.isNull else { return 0 }
+        let intersectionArea = intersection.width * intersection.height
+        let unionArea = lhs.width * lhs.height + rhs.width * rhs.height - intersectionArea
+        guard unionArea > 0 else { return 0 }
+        return intersectionArea / unionArea
+    }
 }
 
 nonisolated enum FaceSharpnessScorer {
