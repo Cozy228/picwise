@@ -33,7 +33,7 @@ nonisolated enum FaceAnalysisRequestFactory {
 }
 
 actor FaceAnalyzer: FaceAnalyzing {
-    func analyzeFace(imageData: Data) async -> FaceFeature {
+    nonisolated func analyzeFace(imageData: Data) async -> FaceFeature {
         guard !Task.isCancelled else {
             return Self.neutralFaceFeature
         }
@@ -77,7 +77,7 @@ actor FaceAnalyzer: FaceAnalyzing {
         }
     }
 
-    private func mainFace(in observations: [VNFaceObservation]) -> VNFaceObservation? {
+    nonisolated private func mainFace(in observations: [VNFaceObservation]) -> VNFaceObservation? {
         observations.max { lhs, rhs in
             let lhsArea = lhs.boundingBox.width * lhs.boundingBox.height
             let rhsArea = rhs.boundingBox.width * rhs.boundingBox.height
@@ -89,7 +89,7 @@ actor FaceAnalyzer: FaceAnalyzing {
         }
     }
 
-    private func centerDistance(_ rect: CGRect) -> CGFloat {
+    nonisolated private func centerDistance(_ rect: CGRect) -> CGFloat {
         let dx = rect.midX - 0.5
         let dy = rect.midY - 0.5
         return dx * dx + dy * dy

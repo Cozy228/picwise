@@ -24,7 +24,7 @@ extension FeaturePrintExtracting {
 actor FeaturePrintExtractor: FeaturePrintExtracting {
     private var observationByAssetID: [UUID: VNFeaturePrintObservation] = [:]
 
-    func extractFeaturePrint(from imageData: Data, assetID: UUID) async -> FeaturePrintDescriptor? {
+    nonisolated func extractFeaturePrint(from imageData: Data, assetID: UUID) async -> FeaturePrintDescriptor? {
         guard !Task.isCancelled else { return nil }
         guard let cgImage = UIImage(data: imageData)?.cgImage else { return nil }
 
@@ -38,7 +38,6 @@ actor FeaturePrintExtractor: FeaturePrintExtracting {
                 withRootObject: observation,
                 requiringSecureCoding: true
             )
-            observationByAssetID[assetID] = observation
             return FeaturePrintDescriptor(assetID: assetID, data: data)
         } catch {
             return nil

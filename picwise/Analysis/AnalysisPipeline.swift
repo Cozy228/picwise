@@ -45,6 +45,10 @@ nonisolated struct AnalysisConfiguration: Equatable, Sendable {
 }
 
 nonisolated struct AnalysisPipeline: Sendable {
+    private static let basicQualityMaxConcurrency = 4
+    private static let faceMaxConcurrency = 2
+    private static let featurePrintMaxConcurrency = 2
+
     let analyzers: AnalysisDependencies
     let configuration: AnalysisConfiguration
 
@@ -80,48 +84,39 @@ nonisolated struct AnalysisPipeline: Sendable {
             var featurePrintByAssetID: [UUID: FeaturePrintDescriptor] = [:]
             var failedAssetIDs: [UUID] = []
 
-            for asset in assets {
-                try Task.checkCancellation()
-                let imageData = imageDataByAssetID[asset.id] ?? Data()
-                let basic: BasicQuality
-                do {
-                    basic = try await analyzers.basicQualityAnalyzer.analyze(imageData: imageData)
-                } catch is CancellationError {
-                    throw CancellationError()
-                } catch {
-                    failedAssetIDs.append(asset.id)
-                    continue
-                }
-                let face = await analyzers.faceAnalyzer.analyzeFace(imageData: imageData)
-                try Task.checkCancellation()
-                let featurePrint = await analyzers.featurePrintExtractor.extractFeaturePrint(
-                    from: imageData,
-                    assetID: asset.id
-                )
-                try Task.checkCancellation()
-                if let featurePrint {
-                    featurePrintByAssetID[asset.id] = featurePrint
-                }
-
-                features.append(PhotoFeature(
-                    assetID: asset.id,
-                    blurScore: basic.blurScore,
-                    exposureScore: basic.exposureScore,
-                    contrastScore: basic.contrastScore,
-                    faceCount: face.faceCount,
-                    faceQuality: face.faceQuality,
-                    eyeOpenScore: face.eyeOpenScore,
-                    faceSharpness: face.faceSharpness,
-                    compositionScore: face.compositionScore,
-                    featurePrintData: featurePrint?.data,
-                    createdAt: Date()
-                ))
-
+            let analysisResults = try await analyzeAssets(
+                assets: assets,
+                imageDataByAssetID: imageDataByAssetID
+            ) { processedCount in
                 await onProgress(AnalysisProgress(
-                    processedCount: features.count + failedAssetIDs.count,
+                    processedCount: processedCount,
                     totalCount: assets.count,
                     message: "Analyzing on device..."
                 ))
+            }
+
+            for result in analysisResults {
+                switch result {
+                case .analyzed(let asset, let basic, let face, let featurePrint):
+                    if let featurePrint {
+                        featurePrintByAssetID[asset.id] = featurePrint
+                    }
+                    features.append(PhotoFeature(
+                        assetID: asset.id,
+                        blurScore: basic.blurScore,
+                        exposureScore: basic.exposureScore,
+                        contrastScore: basic.contrastScore,
+                        faceCount: face.faceCount,
+                        faceQuality: face.faceQuality,
+                        eyeOpenScore: face.eyeOpenScore,
+                        faceSharpness: face.faceSharpness,
+                        compositionScore: face.compositionScore,
+                        featurePrintData: featurePrint?.data,
+                        createdAt: Date()
+                    ))
+                case .failed(let assetID):
+                    failedAssetIDs.append(assetID)
+                }
             }
 
             await onProgress(AnalysisProgress(
@@ -157,6 +152,52 @@ nonisolated struct AnalysisPipeline: Sendable {
             await analyzers.featurePrintExtractor.clearCachedFeaturePrints()
             throw error
         }
+    }
+
+    private func analyzeAssets(
+        assets: [PickAsset],
+        imageDataByAssetID: [UUID: Data],
+        onProgress: (Int) async -> Void
+    ) async throws -> [AssetAnalysisResult] {
+        let basicQualityLimiter = AsyncSemaphore(value: Self.basicQualityMaxConcurrency)
+        let faceLimiter = AsyncSemaphore(value: Self.faceMaxConcurrency)
+        let featurePrintLimiter = AsyncSemaphore(value: Self.featurePrintMaxConcurrency)
+        let inputs = assets.map { asset in
+            AssetAnalysisInput(asset: asset, imageData: imageDataByAssetID[asset.id] ?? Data())
+        }
+        var processedCount = 0
+        var results = Array<ConcurrentValue<AssetAnalysisResult>?>(repeating: nil, count: inputs.count)
+
+        try await withThrowingTaskGroup(of: IndexedAnalysisResult.self) { group in
+            for (index, input) in inputs.enumerated() {
+                group.addTask {
+                    let result = try await analyzeAsset(
+                        input: input,
+                        analyzers: analyzers,
+                        basicQualityLimiter: basicQualityLimiter,
+                        faceLimiter: faceLimiter,
+                        featurePrintLimiter: featurePrintLimiter
+                    )
+                    return IndexedAnalysisResult(index: index, result: result)
+                }
+            }
+
+            while let indexedResult = try await group.next() {
+                results[indexedResult.index] = ConcurrentValue(value: indexedResult.result)
+                processedCount += 1
+                await onProgress(processedCount)
+            }
+        }
+
+        var orderedResults: [AssetAnalysisResult] = []
+        orderedResults.reserveCapacity(results.count)
+        for result in results {
+            guard let result else {
+                throw AnalysisPipelineError.missingAnalysisResult
+            }
+            orderedResults.append(result.value)
+        }
+        return orderedResults
     }
 
     private func featureDistances(
@@ -195,4 +236,110 @@ nonisolated struct AnalysisPipeline: Sendable {
         }
         return distances
     }
+}
+
+private func analyzeAsset(
+    input: AssetAnalysisInput,
+    analyzers: AnalysisDependencies,
+    basicQualityLimiter: AsyncSemaphore,
+    faceLimiter: AsyncSemaphore,
+    featurePrintLimiter: AsyncSemaphore
+) async throws -> AssetAnalysisResult {
+    try Task.checkCancellation()
+    let basic: BasicQuality
+    do {
+        basic = try await basicQualityLimiter.run {
+            try await analyzers.basicQualityAnalyzer.analyze(imageData: input.imageData)
+        }
+    } catch is CancellationError {
+        throw CancellationError()
+    } catch {
+        return .failed(assetID: input.asset.id)
+    }
+
+    async let face = faceLimiter.run {
+        await analyzers.faceAnalyzer.analyzeFace(imageData: input.imageData)
+    }
+    async let featurePrint = featurePrintLimiter.run {
+        await analyzers.featurePrintExtractor.extractFeaturePrint(
+            from: input.imageData,
+            assetID: input.asset.id
+        )
+    }
+    let analyzedFace = try await face
+    let analyzedFeaturePrint = try await featurePrint
+    return .analyzed(
+        asset: input.asset,
+        basic: basic,
+        face: analyzedFace,
+        featurePrint: analyzedFeaturePrint
+    )
+}
+
+private actor AsyncSemaphore {
+    private var available: Int
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    init(value: Int) {
+        available = max(1, value)
+    }
+
+    func run<Value: Sendable>(_ operation: @Sendable () async throws -> Value) async throws -> Value {
+        await wait()
+        do {
+            let value = try await operation()
+            signal()
+            return value
+        } catch {
+            signal()
+            throw error
+        }
+    }
+
+    private func wait() async {
+        if available > 0 {
+            available -= 1
+            return
+        }
+
+        await withCheckedContinuation { continuation in
+            waiters.append(continuation)
+        }
+    }
+
+    private func signal() {
+        if waiters.isEmpty {
+            available += 1
+        } else {
+            waiters.removeFirst().resume()
+        }
+    }
+}
+
+private struct AssetAnalysisInput: Sendable {
+    let asset: PickAsset
+    let imageData: Data
+}
+
+private enum AssetAnalysisResult: Sendable {
+    case analyzed(
+        asset: PickAsset,
+        basic: BasicQuality,
+        face: FaceFeature,
+        featurePrint: FeaturePrintDescriptor?
+    )
+    case failed(assetID: UUID)
+}
+
+private struct IndexedAnalysisResult: Sendable {
+    let index: Int
+    let result: AssetAnalysisResult
+}
+
+private struct ConcurrentValue<Value: Sendable>: Sendable {
+    let value: Value
+}
+
+private enum AnalysisPipelineError: Error {
+    case missingAnalysisResult
 }

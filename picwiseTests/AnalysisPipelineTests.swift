@@ -42,6 +42,40 @@ struct AnalysisPipelineTests {
         #expect(Array(progressValues.map(\.processedCount).prefix(3)) == [1, 2, 3])
     }
 
+    @Test func analyzesAssetsWithBoundedStageConcurrency() async throws {
+        let assets = (0..<8).map { index in
+            PickAsset(
+                id: UUID(),
+                sourceIdentifier: "\(index)",
+                originalFilename: nil,
+                width: 100,
+                height: 100,
+                creationDate: Date(timeIntervalSince1970: TimeInterval(index))
+            )
+        }
+        let basicProbe = ConcurrencyProbe()
+        let faceProbe = ConcurrencyProbe()
+        let featurePrintProbe = ConcurrencyProbe()
+        let pipeline = AnalysisPipeline(analyzers: AnalysisDependencies(
+            basicQualityAnalyzer: ProbingBasicQualityAnalyzer(probe: basicProbe),
+            faceAnalyzer: ProbingFaceAnalyzer(probe: faceProbe),
+            featurePrintExtractor: ProbingFeaturePrintExtractor(probe: featurePrintProbe),
+            rankingEngine: RankingEngine()
+        ))
+
+        _ = try await pipeline.run(
+            assets: assets,
+            imageDataByAssetID: Dictionary(uniqueKeysWithValues: assets.map { ($0.id, Data("image".utf8)) })
+        ) { _ in }
+
+        #expect(basicProbe.maxObserved > 1)
+        #expect(basicProbe.maxObserved <= 4)
+        #expect(faceProbe.maxObserved > 1)
+        #expect(faceProbe.maxObserved <= 2)
+        #expect(featurePrintProbe.maxObserved > 1)
+        #expect(featurePrintProbe.maxObserved <= 2)
+    }
+
     @Test func featurePrintDistanceControlsGrouping() async throws {
         let first = PickAsset(
             id: UUID(),
@@ -414,5 +448,77 @@ private actor RecordingFeaturePrintExtractor: FeaturePrintExtracting {
     ) async -> Float? {
         pairs.append(assetPair)
         return 0.1
+    }
+}
+
+private final class ConcurrencyProbe: @unchecked Sendable {
+    private let lock = NSLock()
+    private var activeCount = 0
+    private var maxActiveCount = 0
+
+    var maxObserved: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return maxActiveCount
+    }
+
+    func enter() {
+        lock.lock()
+        activeCount += 1
+        maxActiveCount = max(maxActiveCount, activeCount)
+        lock.unlock()
+    }
+
+    func leave() {
+        lock.lock()
+        activeCount -= 1
+        lock.unlock()
+    }
+}
+
+private struct ProbingBasicQualityAnalyzer: BasicQualityAnalyzing {
+    let probe: ConcurrencyProbe
+
+    func analyze(imageData: Data) async throws -> BasicQuality {
+        probe.enter()
+        defer { probe.leave() }
+        try await Task.sleep(nanoseconds: 30_000_000)
+        return BasicQuality(
+            blurScore: 0.8,
+            exposureScore: 0.8,
+            contrastScore: 0.5,
+            overexposedRatio: 0,
+            underexposedRatio: 0
+        )
+    }
+}
+
+private struct ProbingFaceAnalyzer: FaceAnalyzing {
+    let probe: ConcurrencyProbe
+
+    func analyzeFace(imageData: Data) async -> FaceFeature {
+        probe.enter()
+        defer { probe.leave() }
+        try? await Task.sleep(nanoseconds: 30_000_000)
+        return FaceFeature(faceCount: 0, faceQuality: nil, eyeOpenScore: nil, faceSharpness: nil, compositionScore: nil)
+    }
+}
+
+private struct ProbingFeaturePrintExtractor: FeaturePrintExtracting {
+    let probe: ConcurrencyProbe
+
+    func extractFeaturePrint(from imageData: Data, assetID: UUID) async -> FeaturePrintDescriptor? {
+        probe.enter()
+        defer { probe.leave() }
+        try? await Task.sleep(nanoseconds: 30_000_000)
+        return FeaturePrintDescriptor(assetID: assetID, data: imageData)
+    }
+
+    func distance(
+        between lhs: FeaturePrintDescriptor,
+        and rhs: FeaturePrintDescriptor,
+        assetPair: FeatureDistanceKey
+    ) async -> Float? {
+        0.1
     }
 }
