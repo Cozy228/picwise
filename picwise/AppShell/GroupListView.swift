@@ -3,12 +3,21 @@ import SwiftUI
 struct GroupListView: View {
     let groups: [RankedGroup]
     let showKeepList: () -> Void
+    let thumbnailDataByAssetID: [UUID: Data]
     let setBest: (UUID, UUID) -> Void
+    let markBackup: (UUID, UUID) -> Void
+    let markIgnore: (UUID, UUID) -> Void
 
     var body: some View {
         List(groups) { group in
             NavigationLink {
-                GroupDetailView(group: group, setBest: setBest)
+                GroupDetailView(
+                    group: group,
+                    thumbnailDataByAssetID: thumbnailDataByAssetID,
+                    setBest: setBest,
+                    markBackup: markBackup,
+                    markIgnore: markIgnore
+                )
             } label: {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(groupTitle(group))

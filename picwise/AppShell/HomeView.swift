@@ -22,7 +22,7 @@ struct HomeView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .onChange(of: selectedItems) { _, newItems in
-                        model.validateSelection(count: newItems.count)
+                        model.analyzeSelectedItems(newItems)
                     }
 
                     if let selectionWarning = model.selectionWarning {
@@ -38,7 +38,9 @@ struct HomeView: View {
                     Button("Privacy") {}
                         .buttonStyle(.bordered)
                     Button("Clear Local Data") {
-                        model.cancelAnalysis()
+                        Task {
+                            try? await model.clearLocalData()
+                        }
                     }
                     .buttonStyle(.bordered)
                 }

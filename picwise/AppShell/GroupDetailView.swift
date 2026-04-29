@@ -2,7 +2,10 @@ import SwiftUI
 
 struct GroupDetailView: View {
     let group: RankedGroup
+    let thumbnailDataByAssetID: [UUID: Data]
     let setBest: (UUID, UUID) -> Void
+    let markBackup: (UUID, UUID) -> Void
+    let markIgnore: (UUID, UUID) -> Void
 
     var body: some View {
         ScrollView {
@@ -11,7 +14,13 @@ struct GroupDetailView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Recommended")
                             .font(.headline)
-                        PhotoThumbnailView(assetID: recommended.assetID)
+                        PhotoThumbnailView(
+                            assetID: recommended.assetID,
+                            imageData: thumbnailDataByAssetID[recommended.assetID]
+                        )
+                        Text(ExplanationEngine().explain(reasonCodes: recommended.reasonCodes))
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
                     }
                 }
 
@@ -20,17 +29,35 @@ struct GroupDetailView: View {
                         .font(.headline)
                     ForEach(group.assets, id: \.assetID) { asset in
                         HStack(spacing: 12) {
-                            PhotoThumbnailView(assetID: asset.assetID)
+                            PhotoThumbnailView(
+                                assetID: asset.assetID,
+                                imageData: thumbnailDataByAssetID[asset.assetID]
+                            )
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(asset.decision.rawValue.capitalized)
                                     .font(.subheadline.weight(.semibold))
                                 Text(String(format: "%.2f", asset.score))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
-                                Button {
-                                    setBest(asset.assetID, group.id)
-                                } label: {
-                                    Label("Set as Best", systemImage: "checkmark.circle")
+                                Text(ExplanationEngine().explain(reasonCodes: asset.reasonCodes))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Button {
+                                        setBest(asset.assetID, group.id)
+                                    } label: {
+                                        Label("Set as Best", systemImage: "checkmark.circle")
+                                    }
+                                    Button {
+                                        markBackup(asset.assetID, group.id)
+                                    } label: {
+                                        Label("Mark Backup", systemImage: "tray")
+                                    }
+                                    Button {
+                                        markIgnore(asset.assetID, group.id)
+                                    } label: {
+                                        Label("Ignore", systemImage: "xmark.circle")
+                                    }
                                 }
                                 .buttonStyle(.bordered)
                             }

@@ -33,12 +33,28 @@ struct AppShellView: View {
                     showKeepList: {
                         model.showKeepList()
                     },
+                    thumbnailDataByAssetID: model.thumbnailDataByAssetID,
                     setBest: { assetID, groupID in
-                        model.setBest(assetID: assetID, inGroupID: groupID)
+                        Task {
+                            await model.setBest(assetID: assetID, inGroupID: groupID)
+                        }
+                    },
+                    markBackup: { assetID, groupID in
+                        Task {
+                            await model.markBackup(assetID: assetID, inGroupID: groupID)
+                        }
+                    },
+                    markIgnore: { assetID, groupID in
+                        Task {
+                            await model.markIgnore(assetID: assetID, inGroupID: groupID)
+                        }
                     }
                 )
             case .keepList:
-                KeepListView(summary: model.keepSummary)
+                KeepListView(
+                    summary: model.keepSummary,
+                    thumbnailDataByAssetID: model.thumbnailDataByAssetID
+                )
             }
         }
     }
