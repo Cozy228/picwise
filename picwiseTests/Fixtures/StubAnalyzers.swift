@@ -2,10 +2,13 @@ import Foundation
 @testable import picwise
 
 extension AnalysisDependencies {
-    static func stub() -> AnalysisDependencies {
+    static func stub(
+        featurePrintExtractor: any FeaturePrintExtracting = StubFeaturePrintExtractor()
+    ) -> AnalysisDependencies {
         AnalysisDependencies(
             basicQualityAnalyzer: StubBasicQualityAnalyzer(delayNanoseconds: 0),
             faceAnalyzer: StubFaceAnalyzer(),
+            featurePrintExtractor: featurePrintExtractor,
             rankingEngine: RankingEngine()
         )
     }
@@ -14,6 +17,7 @@ extension AnalysisDependencies {
         AnalysisDependencies(
             basicQualityAnalyzer: StubBasicQualityAnalyzer(delayNanoseconds: 1_000_000_000),
             faceAnalyzer: StubFaceAnalyzer(),
+            featurePrintExtractor: StubFeaturePrintExtractor(),
             rankingEngine: RankingEngine()
         )
     }
@@ -39,5 +43,21 @@ private struct StubBasicQualityAnalyzer: BasicQualityAnalyzing {
 private struct StubFaceAnalyzer: FaceAnalyzing {
     func analyzeFace(imageData: Data) async -> FaceFeature {
         FaceFeature(faceCount: 0, faceQuality: nil, eyeOpenScore: nil)
+    }
+}
+
+struct StubFeaturePrintExtractor: FeaturePrintExtracting {
+    var distances: [FeatureDistanceKey: Float] = [:]
+
+    func extractFeaturePrint(from imageData: Data) async -> FeaturePrintDescriptor? {
+        FeaturePrintDescriptor(data: imageData)
+    }
+
+    func distance(
+        between lhs: FeaturePrintDescriptor,
+        and rhs: FeaturePrintDescriptor,
+        assetPair: FeatureDistanceKey
+    ) async -> Float? {
+        distances[assetPair]
     }
 }

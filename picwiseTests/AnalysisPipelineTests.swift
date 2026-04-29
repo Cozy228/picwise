@@ -1,6 +1,5 @@
 import Testing
 import Foundation
-import Vision
 @testable import picwise
 
 struct VisionAdapterContractTests {
@@ -43,6 +42,52 @@ struct AnalysisPipelineTests {
         #expect(progressValues.map(\.processedCount) == [1, 2, 3])
     }
 
+    @Test func featurePrintDistanceControlsGrouping() async throws {
+        let first = PickAsset(
+            id: UUID(),
+            sourceIdentifier: "first",
+            originalFilename: nil,
+            width: 100,
+            height: 100,
+            creationDate: Date(timeIntervalSince1970: 0)
+        )
+        let second = PickAsset(
+            id: UUID(),
+            sourceIdentifier: "second",
+            originalFilename: nil,
+            width: 100,
+            height: 100,
+            creationDate: Date(timeIntervalSince1970: 1)
+        )
+        let third = PickAsset(
+            id: UUID(),
+            sourceIdentifier: "third",
+            originalFilename: nil,
+            width: 100,
+            height: 100,
+            creationDate: Date(timeIntervalSince1970: 2)
+        )
+        let pipeline = AnalysisPipeline(analyzers: .stub(
+            featurePrintExtractor: StubFeaturePrintExtractor(
+                distances: [
+                    FeatureDistanceKey(first.id, second.id): 0.1,
+                    FeatureDistanceKey(second.id, third.id): 0.9
+                ]
+            )
+        ))
+
+        let groups = try await pipeline.run(
+            assets: [first, second, third],
+            imageDataByAssetID: [
+                first.id: Data(first.id.uuidString.utf8),
+                second.id: Data(second.id.uuidString.utf8),
+                third.id: Data(third.id.uuidString.utf8)
+            ]
+        ) { _ in }
+
+        #expect(groups.map { $0.group.assetIDs } == [[first.id, second.id], [third.id]])
+    }
+
     @Test func cancellationThrowsCancellationError() async throws {
         let pipeline = AnalysisPipeline(analyzers: .slowStub())
         let asset = PickAsset(
@@ -65,7 +110,15 @@ struct AnalysisPipelineTests {
 }
 
 private struct FailingFeaturePrintExtractor: FeaturePrintExtracting {
-    func extractFeaturePrint(from imageData: Data) async -> VNFeaturePrintObservation? {
+    func extractFeaturePrint(from imageData: Data) async -> FeaturePrintDescriptor? {
+        nil
+    }
+
+    func distance(
+        between lhs: FeaturePrintDescriptor,
+        and rhs: FeaturePrintDescriptor,
+        assetPair: FeatureDistanceKey
+    ) async -> Float? {
         nil
     }
 }
