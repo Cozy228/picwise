@@ -28,4 +28,15 @@ struct BasicQualityAnalyzerTests {
 
         #expect(flatScore < stripedScore)
     }
+
+    @Test func clearStripeImageHasHigherBlurScoreThanBlurredStripeImage() async throws {
+        let clear = try SyntheticImageFactory.stripedJPEGData(width: 512, height: 512)
+        let blurred = try SyntheticImageFactory.blurredStripedJPEGData(width: 512, height: 512, radius: 12)
+        let analyzer = BasicQualityAnalyzer()
+
+        let clearScore = try await analyzer.analyze(imageData: clear).blurScore
+        let blurredScore = try await analyzer.analyze(imageData: blurred).blurScore
+
+        #expect(clearScore > blurredScore + 0.2)
+    }
 }

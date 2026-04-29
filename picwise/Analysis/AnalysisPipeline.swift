@@ -111,6 +111,7 @@ nonisolated struct AnalysisPipeline: Sendable {
                     faceCount: face.faceCount,
                     faceQuality: face.faceQuality,
                     eyeOpenScore: face.eyeOpenScore,
+                    faceSharpness: face.faceSharpness,
                     compositionScore: face.compositionScore,
                     featurePrintData: featurePrint?.data,
                     createdAt: Date()

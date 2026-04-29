@@ -3,20 +3,20 @@ nonisolated struct ExplanationEngine: Sendable {
         let parts = reasonCodes.prefix(3).map { code in
             switch code {
             case .sharper, .lessBlur:
-                "这张更清晰"
+                "Sharper"
             case .betterExposure:
-                "曝光更稳定"
+                "better exposure"
             case .betterFaceQuality:
-                "人脸状态更好"
+                "better face quality"
             case .eyesOpen:
-                "眼睛状态更自然"
+                "eyes look open"
             case .betterContrast:
-                "层次更清楚"
+                "better contrast"
             case .similarButLowerQuality:
-                "和推荐图相似，但质量略低"
+                "similar, but lower quality"
             }
         }
 
-        return parts.isEmpty ? "这张在同组照片中整体质量更稳定。" : parts.joined(separator: "，") + "。"
+        return parts.isEmpty ? "Best overall quality in this group." : parts.joined(separator: ", ") + "."
     }
 }

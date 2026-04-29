@@ -93,9 +93,10 @@ struct GroupDetailView: View {
     }
 
     private func scoreBar(score: Float, decision: PickDecision) -> some View {
-        let percentage = Int(score * 100)
+        let clampedScore = ScoreDisplay.clampedScore(score)
+        let percentage = ScoreDisplay.percentage(score)
         return HStack(spacing: 8) {
-            ProgressView(value: Double(score), total: 1.0)
+            ProgressView(value: Double(clampedScore), total: 1.0)
                 .tint(PicwiseTheme.decisionColor(for: decision))
             Text("\(percentage)")
                 .font(.caption.monospacedDigit())
@@ -135,5 +136,15 @@ struct GroupDetailView: View {
 
     private func reviewImageData(for assetID: UUID) -> Data? {
         reviewImageDataByAssetID[assetID] ?? thumbnailDataByAssetID[assetID]
+    }
+}
+
+nonisolated enum ScoreDisplay {
+    static func clampedScore(_ score: Float) -> Float {
+        min(max(score, 0), 1)
+    }
+
+    static func percentage(_ score: Float) -> Int {
+        Int((clampedScore(score) * 100).rounded())
     }
 }

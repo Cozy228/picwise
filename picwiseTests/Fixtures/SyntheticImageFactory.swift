@@ -1,3 +1,5 @@
+import CoreImage
+import CoreImage.CIFilterBuiltins
 import Testing
 import UIKit
 
@@ -24,5 +26,19 @@ enum SyntheticImageFactory {
             }
         }
         return try #require(image.jpegData(compressionQuality: 0.95))
+    }
+
+    static func blurredStripedJPEGData(width: Int, height: Int, radius: Double) throws -> Data {
+        let data = try stripedJPEGData(width: width, height: height)
+        let image = try #require(UIImage(data: data))
+        let ciImage = try #require(CIImage(image: image))
+        let filter = CIFilter.gaussianBlur()
+        filter.inputImage = ciImage
+        filter.radius = Float(radius)
+        let output = try #require(filter.outputImage)
+        let context = CIContext(options: nil)
+        let cgImage = try #require(context.createCGImage(output, from: ciImage.extent))
+        let blurred = UIImage(cgImage: cgImage)
+        return try #require(blurred.jpegData(compressionQuality: 0.95))
     }
 }

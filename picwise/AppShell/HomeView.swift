@@ -24,6 +24,9 @@ struct HomeView: View {
         .sheet(isPresented: $showPrivacy) {
             PrivacyInfoView()
         }
+        .task {
+            await model.refreshRestorableResultAvailability()
+        }
         .confirmationDialog(
             "Clear All Local Data?",
             isPresented: $showClearConfirmation,
@@ -91,6 +94,12 @@ struct HomeView: View {
                     }
                 }
             }
+
+            if let analysisErrorMessage = model.analysisErrorMessage {
+                Label(analysisErrorMessage, systemImage: "exclamationmark.triangle")
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+            }
         }
         .padding(.horizontal, PicwiseTheme.contentPadding)
     }
@@ -121,6 +130,16 @@ struct HomeView: View {
 
     private var actionsSection: some View {
         VStack(spacing: 12) {
+            if model.canResumeLastResult {
+                Button("Resume Last Result", systemImage: "clock.arrow.circlepath") {
+                    Task {
+                        await model.resumeLastResult()
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
             Button("Privacy", systemImage: "hand.raised") {
                 showPrivacy = true
             }

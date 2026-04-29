@@ -10,6 +10,7 @@ nonisolated struct FaceFeature: Codable, Equatable, Sendable {
     let faceCount: Int
     let faceQuality: Float?
     let eyeOpenScore: Float?
+    let faceSharpness: Float?
     let compositionScore: Float?
 }
 
@@ -66,6 +67,9 @@ actor FaceAnalyzer: FaceAnalyzing {
                 faceCount: qualityObservations.count,
                 faceQuality: quality,
                 eyeOpenScore: eyeOpenScore,
+                faceSharpness: mainFace.flatMap {
+                    FaceSharpnessScorer.score(cgImage: cgImage, boundingBox: $0.boundingBox)
+                },
                 compositionScore: mainFace.flatMap { FaceGeometryScorer.compositionScore(for: $0.boundingBox) }
             )
         } catch {
@@ -95,8 +99,29 @@ actor FaceAnalyzer: FaceAnalyzing {
         faceCount: 0,
         faceQuality: nil,
         eyeOpenScore: nil,
+        faceSharpness: nil,
         compositionScore: nil
     )
+}
+
+nonisolated enum FaceSharpnessScorer {
+    static func score(cgImage: CGImage, boundingBox: CGRect) -> Float? {
+        guard boundingBox.width > 0, boundingBox.height > 0 else { return nil }
+        let imageWidth = CGFloat(cgImage.width)
+        let imageHeight = CGFloat(cgImage.height)
+        let cropRect = CGRect(
+            x: boundingBox.minX * imageWidth,
+            y: (1 - boundingBox.maxY) * imageHeight,
+            width: boundingBox.width * imageWidth,
+            height: boundingBox.height * imageHeight
+        )
+        .integral
+        .intersection(CGRect(x: 0, y: 0, width: imageWidth, height: imageHeight))
+        guard cropRect.width > 2, cropRect.height > 2, let crop = cgImage.cropping(to: cropRect) else {
+            return nil
+        }
+        return ImageSharpnessScorer.blurScore(cgImage: crop, maxDimension: 256)
+    }
 }
 
 nonisolated enum FaceGeometryScorer {

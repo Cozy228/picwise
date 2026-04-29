@@ -62,7 +62,7 @@ struct AppModelTests {
         let photos = (0..<10).map { index in
             SelectedPhotoLoadResult(
                 id: UUID(),
-                filename: "\(index).jpg",
+                filename: String(index) + ".jpg",
                 data: imageData,
                 errorDescription: nil
             )
@@ -112,6 +112,32 @@ struct AppModelTests {
 
         #expect(model.selectionWarning == nil)
         #expect(model.screen == .analyzing)
+    }
+
+    @Test @MainActor func confirmedAboveRecommendedLoadedPhotosContinueThroughAnalysis() async throws {
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        let model = AppModel(
+            analysisPipeline: AnalysisPipeline(analyzers: .stub()),
+            sessionStore: SessionStore(directory: directory.appending(path: "sessions")),
+            preferenceEventStore: PreferenceEventStore(directory: directory.appending(path: "preferences")),
+            cacheStore: CacheStore(directory: directory)
+        )
+        let imageData = try SyntheticImageFactory.jpegData(width: 80, height: 80, color: .red)
+        let photos = (0..<81).map { index in
+            SelectedPhotoLoadResult(
+                id: UUID(),
+                filename: String(index) + ".jpg",
+                data: imageData,
+                errorDescription: nil,
+                selectionIndex: index
+            )
+        }
+
+        try await model.analyzeLoadedPhotos(photos, allowAboveRecommended: true)
+
+        #expect(model.screen == .groups)
+        #expect(model.selectionWarning == nil)
+        #expect(model.rankedGroups.count == 81)
     }
 
     @Test @MainActor func setBestUpdatesKeepListProjection() async {
@@ -171,7 +197,7 @@ struct AppModelTests {
         let photos = (0..<10).map { index in
             SelectedPhotoLoadResult(
                 id: UUID(),
-                filename: "\(index).jpg",
+                filename: String(index) + ".jpg",
                 data: imageData,
                 errorDescription: nil
             )
@@ -199,7 +225,7 @@ struct AppModelTests {
         var photos = (0..<9).map { index in
             SelectedPhotoLoadResult(
                 id: UUID(),
-                filename: "\(index).jpg",
+                filename: String(index) + ".jpg",
                 data: imageData,
                 errorDescription: nil
             )
@@ -242,7 +268,7 @@ struct AppModelTests {
         let photos = (0..<10).map { index in
             SelectedPhotoLoadResult(
                 id: UUID(),
-                filename: "\(index).jpg",
+                filename: String(index) + ".jpg",
                 data: imageData,
                 errorDescription: nil
             )
@@ -256,6 +282,36 @@ struct AppModelTests {
         let sessionID = try #require(model.currentSessionID)
         let snapshot = try #require(try await sessionStore.loadResult(sessionID: sessionID))
         #expect(snapshot.failedAssetIDs == [photos[0].id])
+    }
+
+    @Test @MainActor func wholeAnalysisFailureLeavesVisibleHomeError() async throws {
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let blockedSessionDirectory = directory.appending(path: "sessions")
+        try Data("not a directory".utf8).write(to: blockedSessionDirectory)
+        let model = AppModel(
+            analysisPipeline: AnalysisPipeline(analyzers: .stub()),
+            sessionStore: SessionStore(directory: blockedSessionDirectory),
+            preferenceEventStore: PreferenceEventStore(directory: directory.appending(path: "preferences")),
+            cacheStore: CacheStore(directory: directory)
+        )
+        let imageData = try SyntheticImageFactory.jpegData(width: 80, height: 80, color: .red)
+        let photos = (0..<10).map { index in
+            SelectedPhotoLoadResult(
+                id: UUID(),
+                filename: String(index) + ".jpg",
+                data: imageData,
+                errorDescription: nil
+            )
+        }
+
+        do {
+            try await model.analyzeLoadedPhotos(photos)
+            Issue.record("Expected analysis to fail when the session directory cannot be created.")
+        } catch {
+            #expect(model.screen == .home)
+            #expect(model.analysisErrorMessage == "Analysis failed. Try selecting fewer photos or different images.")
+        }
     }
 
     @Test @MainActor func loadedPhotosPassDownsampledAnalysisDataToPipeline() async throws {
@@ -276,7 +332,7 @@ struct AppModelTests {
         let photos = (0..<10).map { index in
             SelectedPhotoLoadResult(
                 id: UUID(),
-                filename: "\(index).jpg",
+                filename: String(index) + ".jpg",
                 data: originalData,
                 errorDescription: nil
             )
@@ -315,7 +371,7 @@ struct AppModelTests {
         let photos = ids.indices.map { index in
             SelectedPhotoLoadResult(
                 id: ids[index],
-                filename: "\(index).jpg",
+                filename: String(index) + ".jpg",
                 data: imageData,
                 errorDescription: nil,
                 creationDate: dates[index]
@@ -349,7 +405,7 @@ struct AppModelTests {
         let photos = (0..<10).map { index in
             SelectedPhotoLoadResult(
                 id: UUID(),
-                filename: "\(index).jpg",
+                filename: String(index) + ".jpg",
                 data: originalData,
                 errorDescription: nil
             )
@@ -376,7 +432,7 @@ struct AppModelTests {
         let photos = (0..<10).map { index in
             SelectedPhotoLoadResult(
                 id: UUID(),
-                filename: "\(index).jpg",
+                filename: String(index) + ".jpg",
                 data: imageData,
                 errorDescription: nil
             )
@@ -405,7 +461,7 @@ struct AppModelTests {
         let photos = (0..<10).map { index in
             SelectedPhotoLoadResult(
                 id: UUID(),
-                filename: "\(index).jpg",
+                filename: String(index) + ".jpg",
                 data: imageData,
                 errorDescription: nil
             )
@@ -420,6 +476,83 @@ struct AppModelTests {
         #expect(snapshot.features.count == 10)
         #expect(snapshot.groups == model.rankedGroups)
         #expect(snapshot.failedAssetIDs == [])
+    }
+
+    @Test @MainActor func latestSavedResultCanBeRestoredWithCachedImages() async throws {
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        let sessionStore = SessionStore(directory: directory.appending(path: "sessions"))
+        let cacheStore = CacheStore(directory: directory)
+        let imageData = try SyntheticImageFactory.jpegData(width: 80, height: 80, color: .red)
+        let model = AppModel(
+            analysisPipeline: AnalysisPipeline(analyzers: .stub()),
+            sessionStore: sessionStore,
+            preferenceEventStore: PreferenceEventStore(directory: directory.appending(path: "preferences")),
+            cacheStore: cacheStore
+        )
+        let photos = (0..<10).map { index in
+            SelectedPhotoLoadResult(
+                id: UUID(),
+                filename: String(index) + ".jpg",
+                data: imageData,
+                errorDescription: nil
+            )
+        }
+        try await model.analyzeLoadedPhotos(photos)
+
+        let restored = AppModel(
+            analysisPipeline: AnalysisPipeline(analyzers: .stub()),
+            sessionStore: sessionStore,
+            preferenceEventStore: PreferenceEventStore(directory: directory.appending(path: "preferences")),
+            cacheStore: cacheStore
+        )
+        await restored.refreshRestorableResultAvailability()
+
+        #expect(restored.canResumeLastResult)
+
+        await restored.resumeLastResult()
+
+        #expect(restored.screen == .groups)
+        #expect(restored.rankedGroups == model.rankedGroups)
+        #expect(restored.thumbnailDataByAssetID.count == 10)
+        #expect(restored.reviewImageDataByAssetID.count == 10)
+    }
+
+    @Test @MainActor func overridePersistsProjectedResultSnapshot() async throws {
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        let sessionStore = SessionStore(directory: directory.appending(path: "sessions"))
+        let firstID = UUID()
+        let secondID = UUID()
+        let otherIDs = (0..<8).map { _ in UUID() }
+        let ids = [firstID, secondID] + otherIDs
+        let imageData = try SyntheticImageFactory.jpegData(width: 80, height: 80, color: .red)
+        let distances = [FeatureDistanceKey(firstID, secondID): Float(0.1)]
+        let model = AppModel(
+            analysisPipeline: AnalysisPipeline(analyzers: .stub(
+                featurePrintExtractor: StubFeaturePrintExtractor(distances: distances)
+            )),
+            sessionStore: sessionStore,
+            preferenceEventStore: PreferenceEventStore(directory: directory.appending(path: "preferences")),
+            cacheStore: CacheStore(directory: directory)
+        )
+        let photos = ids.enumerated().map { index, id in
+            SelectedPhotoLoadResult(
+                id: id,
+                filename: String(index) + ".jpg",
+                data: imageData,
+                errorDescription: nil,
+                creationDate: Date(timeIntervalSince1970: TimeInterval(index))
+            )
+        }
+        try await model.analyzeLoadedPhotos(photos)
+
+        let groupID = try #require(model.rankedGroups.first { $0.group.assetIDs == [firstID, secondID] }?.id)
+        await model.setBest(assetID: secondID, inGroupID: groupID)
+
+        let sessionID = try #require(model.currentSessionID)
+        let snapshot = try #require(try await sessionStore.loadResult(sessionID: sessionID))
+        let restoredGroup = try #require(snapshot.groups.first { $0.id == groupID })
+        #expect(restoredGroup.assets.first?.assetID == secondID)
+        #expect(restoredGroup.assets.first?.decision == .keep)
     }
 
     @Test @MainActor func setBestPersistsPreferenceEvent() async throws {
@@ -520,7 +653,7 @@ private actor RecordingBasicQualityAnalyzer: BasicQualityAnalyzing {
 
 private struct NeutralFaceAnalyzer: FaceAnalyzing {
     func analyzeFace(imageData: Data) async -> FaceFeature {
-        FaceFeature(faceCount: 0, faceQuality: nil, eyeOpenScore: nil, compositionScore: nil)
+        FaceFeature(faceCount: 0, faceQuality: nil, eyeOpenScore: nil, faceSharpness: nil, compositionScore: nil)
     }
 }
 

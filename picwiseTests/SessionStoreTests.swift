@@ -50,6 +50,7 @@ struct SessionStoreTests {
                     faceCount: 0,
                     faceQuality: nil,
                     eyeOpenScore: nil,
+                    faceSharpness: nil,
                     compositionScore: nil,
                     featurePrintData: Data("feature".utf8),
                     createdAt: Date(timeIntervalSince1970: 2)
@@ -73,6 +74,18 @@ struct SessionStoreTests {
         #expect(loaded == snapshot)
     }
 
+    @Test func loadsLatestSavedResultSnapshot() async throws {
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        let store = SessionStore(directory: directory)
+        let old = snapshot(createdAt: Date(timeIntervalSince1970: 0))
+        let latest = snapshot(createdAt: Date(timeIntervalSince1970: 1))
+
+        try await store.saveResult(old)
+        try await store.saveResult(latest)
+
+        #expect(try await store.loadLatestResult() == latest)
+    }
+
     @Test func clearRemovesStoredSessions() async throws {
         let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
         let store = SessionStore(directory: directory)
@@ -87,5 +100,36 @@ struct SessionStoreTests {
         try await CacheStore(directory: directory).clearAll()
 
         #expect(try await store.loadSession(id: session.id) == nil)
+    }
+
+    private func snapshot(createdAt: Date) -> PickResultSnapshot {
+        let assetID = UUID()
+        return PickResultSnapshot(
+            session: PickSession(
+                id: UUID(),
+                createdAt: createdAt,
+                status: .completed,
+                assetIDs: [assetID]
+            ),
+            assets: [
+                PickAsset(
+                    id: assetID,
+                    sourceIdentifier: nil,
+                    originalFilename: nil,
+                    width: 100,
+                    height: 100,
+                    creationDate: nil
+                )
+            ],
+            features: [],
+            groups: [
+                RankedGroup(
+                    id: UUID(),
+                    group: PhotoGroup(id: UUID(), assetIDs: [assetID], groupType: .single),
+                    assets: [RankedAsset(assetID: assetID, score: 0.8, decision: .single, reasonCodes: [])]
+                )
+            ],
+            failedAssetIDs: []
+        )
     }
 }

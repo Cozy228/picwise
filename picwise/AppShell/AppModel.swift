@@ -23,6 +23,8 @@ final class AppModel {
     private(set) var latestThumbnailData: Data?
     private(set) var currentSessionID: UUID?
     private(set) var failedPhotoCount = 0
+    private(set) var canResumeLastResult = false
+    private(set) var analysisErrorMessage: String?
     var selectionWarning: SelectionValidationResult?
     private let selectedPhotoLoader: any SelectedPhotoLoading
     private let analysisPipeline: AnalysisPipeline
@@ -33,6 +35,7 @@ final class AppModel {
     private var analysisTask: Task<Void, Never>?
     private var baseRankedGroups: [RankedGroup] = []
     private var failedAssetIDs: [UUID] = []
+    private var currentResultSnapshot: PickResultSnapshot?
 
     var keepSummary: PickResultSummary {
         PickResultProjection.project(groups: baseRankedGroups, overrides: overrides)
@@ -62,6 +65,7 @@ final class AppModel {
         switch result {
         case .accepted:
             selectionWarning = nil
+            analysisErrorMessage = nil
             startAnalyzing()
         case .tooFew:
             selectionWarning = result
@@ -69,6 +73,7 @@ final class AppModel {
         case .tooManyRecommended:
             if allowAboveRecommended {
                 selectionWarning = nil
+                analysisErrorMessage = nil
                 startAnalyzing()
             } else {
                 selectionWarning = result
@@ -81,6 +86,7 @@ final class AppModel {
         analysisTask?.cancel()
         guard !items.isEmpty else {
             selectionWarning = nil
+            analysisErrorMessage = nil
             return
         }
         validateSelection(count: items.count, allowAboveRecommended: allowAboveRecommended)
@@ -119,44 +125,51 @@ final class AppModel {
                 try await analyzePreparedPhotos(
                     preparedPhotos,
                     sessionID: sessionID,
-                    selectedCount: items.count
+                    selectedCount: items.count,
+                    allowAboveRecommended: allowAboveRecommended
                 )
             } catch is CancellationError {
                 cancelAnalysis()
             } catch {
-                progress = AnalysisProgress(
-                    processedCount: 0,
-                    totalCount: items.count,
-                    message: "Analysis failed."
-                )
-                screen = .home
+                reportAnalysisFailure(totalCount: items.count)
             }
         }
     }
 
     func analyzeLoadedPhotos(
         _ loadedPhotos: [SelectedPhotoLoadResult],
-        sessionID: UUID = UUID()
+        sessionID: UUID = UUID(),
+        allowAboveRecommended: Bool = false
     ) async throws {
         failedPhotoCount = 0
         failedAssetIDs = []
-        validateSelection(count: loadedPhotos.count)
-        guard screen == .analyzing else { return }
+        do {
+            validateSelection(count: loadedPhotos.count, allowAboveRecommended: allowAboveRecommended)
+            guard screen == .analyzing else { return }
 
-        let preparedPhotos = try await preparePhotos(from: loadedPhotos)
-        try await analyzePreparedPhotos(
-            preparedPhotos,
-            sessionID: sessionID,
-            selectedCount: loadedPhotos.count
-        )
+            let preparedPhotos = try await preparePhotos(from: loadedPhotos)
+            try await analyzePreparedPhotos(
+                preparedPhotos,
+                sessionID: sessionID,
+                selectedCount: loadedPhotos.count,
+                allowAboveRecommended: allowAboveRecommended
+            )
+        } catch is CancellationError {
+            cancelAnalysis()
+            throw CancellationError()
+        } catch {
+            reportAnalysisFailure(totalCount: loadedPhotos.count)
+            throw error
+        }
     }
 
     private func analyzePreparedPhotos(
         _ preparedPhotos: [PreparedPhoto],
         sessionID: UUID,
-        selectedCount: Int
+        selectedCount: Int,
+        allowAboveRecommended: Bool
     ) async throws {
-        validateSelection(count: selectedCount)
+        validateSelection(count: selectedCount, allowAboveRecommended: allowAboveRecommended)
         guard screen == .analyzing else { return }
 
         currentSessionID = sessionID
@@ -197,23 +210,44 @@ final class AppModel {
             assetIDs: assets.map(\.id)
         )
         try await sessionStore.save(session: completedSession)
-        try await sessionStore.saveResult(PickResultSnapshot(
+        let snapshot = PickResultSnapshot(
             session: completedSession,
             assets: assets,
             features: output.features,
             groups: output.groups,
             failedAssetIDs: snapshotFailedAssetIDs
-        ))
-        finishAnalysis(groups: output.groups, sessionID: sessionID)
+        )
+        try await sessionStore.saveResult(snapshot)
+        try await cacheStore.saveImages(
+            sessionID: sessionID,
+            thumbnailDataByAssetID: thumbnailDataByAssetID,
+            reviewImageDataByAssetID: reviewImageDataByAssetID
+        )
+        finishAnalysis(snapshot: snapshot)
     }
 
     func finishAnalysis(groups: [RankedGroup], sessionID: UUID? = nil) {
         baseRankedGroups = groups
         rankedGroups = groups
         overrides = []
+        currentResultSnapshot = nil
         if let sessionID {
             currentSessionID = sessionID
         }
+        analysisErrorMessage = nil
+        screen = .groups
+    }
+
+    private func finishAnalysis(snapshot: PickResultSnapshot) {
+        baseRankedGroups = snapshot.groups
+        rankedGroups = snapshot.groups
+        overrides = []
+        currentResultSnapshot = snapshot
+        currentSessionID = snapshot.session.id
+        failedAssetIDs = snapshot.failedAssetIDs
+        failedPhotoCount = snapshot.failedAssetIDs.count
+        canResumeLastResult = true
+        analysisErrorMessage = nil
         screen = .groups
     }
 
@@ -233,6 +267,7 @@ final class AppModel {
             eventType: .setBest,
             previousGroups: previousGroups
         )
+        try? await persistProjectedResultSnapshot()
     }
 
     func markBackup(assetID: UUID, inGroupID groupID: UUID) async {
@@ -251,6 +286,7 @@ final class AppModel {
             eventType: .markBackup,
             previousGroups: previousGroups
         )
+        try? await persistProjectedResultSnapshot()
     }
 
     func markIgnore(assetID: UUID, inGroupID groupID: UUID) async {
@@ -269,6 +305,7 @@ final class AppModel {
             eventType: .markIgnore,
             previousGroups: previousGroups
         )
+        try? await persistProjectedResultSnapshot()
     }
 
     func showKeepList() {
@@ -277,6 +314,28 @@ final class AppModel {
 
     func clearSelectionWarning() {
         selectionWarning = nil
+    }
+
+    func refreshRestorableResultAvailability() async {
+        canResumeLastResult = (try? await sessionStore.loadLatestResult()) != nil
+    }
+
+    func resumeLastResult() async {
+        guard let snapshot = try? await sessionStore.loadLatestResult() else {
+            canResumeLastResult = false
+            return
+        }
+        let cachedImages = try? await cacheStore.loadImages(
+            sessionID: snapshot.session.id,
+            assetIDs: snapshot.session.assetIDs
+        )
+        thumbnailDataByAssetID = cachedImages?.thumbnailDataByAssetID ?? [:]
+        reviewImageDataByAssetID = cachedImages?.reviewImageDataByAssetID ?? [:]
+        latestThumbnailData = snapshot.session.assetIDs.reversed().lazy.compactMap { assetID in
+            self.thumbnailDataByAssetID[assetID]
+        }.first
+        selectionWarning = nil
+        finishAnalysis(snapshot: snapshot)
     }
 
     func backToGroups() {
@@ -294,9 +353,11 @@ final class AppModel {
         reviewImageDataByAssetID = [:]
         latestThumbnailData = nil
         currentSessionID = nil
+        currentResultSnapshot = nil
         failedPhotoCount = 0
         failedAssetIDs = []
         selectionWarning = nil
+        analysisErrorMessage = nil
         screen = .home
     }
 
@@ -310,7 +371,9 @@ final class AppModel {
         reviewImageDataByAssetID = [:]
         latestThumbnailData = nil
         currentSessionID = nil
+        currentResultSnapshot = nil
         selectionWarning = nil
+        analysisErrorMessage = nil
         screen = .home
     }
 
@@ -326,9 +389,12 @@ final class AppModel {
         reviewImageDataByAssetID = [:]
         latestThumbnailData = nil
         currentSessionID = nil
+        currentResultSnapshot = nil
         failedPhotoCount = 0
         failedAssetIDs = []
+        canResumeLastResult = false
         selectionWarning = nil
+        analysisErrorMessage = nil
         screen = .home
     }
 
@@ -408,6 +474,30 @@ final class AppModel {
 
     private func refreshProjectedGroups() {
         rankedGroups = PickResultProjection.projectGroups(groups: baseRankedGroups, overrides: overrides)
+    }
+
+    private func persistProjectedResultSnapshot() async throws {
+        guard let snapshot = currentResultSnapshot else { return }
+        let updatedSnapshot = PickResultSnapshot(
+            session: snapshot.session,
+            assets: snapshot.assets,
+            features: snapshot.features,
+            groups: rankedGroups,
+            failedAssetIDs: snapshot.failedAssetIDs
+        )
+        try await sessionStore.saveResult(updatedSnapshot)
+        currentResultSnapshot = updatedSnapshot
+        canResumeLastResult = true
+    }
+
+    private func reportAnalysisFailure(totalCount: Int) {
+        progress = AnalysisProgress(
+            processedCount: 0,
+            totalCount: totalCount,
+            message: "Analysis failed."
+        )
+        analysisErrorMessage = "Analysis failed. Try selecting fewer photos or different images."
+        screen = .home
     }
 
     private func preferencePair(

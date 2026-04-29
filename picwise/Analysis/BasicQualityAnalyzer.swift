@@ -20,11 +20,11 @@ actor BasicQualityAnalyzer {
         let samples = LumaSampler.sample(cgImage: image, maxDimension: Self.sampleMaxDimension)
         try Task.checkCancellation()
         return BasicQuality(
-            blurScore: LumaSampler.edgeVariance(samples),
-            exposureScore: LumaSampler.exposureScore(samples),
-            contrastScore: LumaSampler.standardDeviation(samples),
-            overexposedRatio: LumaSampler.ratio(samples, above: 0.98),
-            underexposedRatio: LumaSampler.ratio(samples, below: 0.02)
+            blurScore: LumaSampler.tenengradScore(samples),
+            exposureScore: LumaSampler.exposureScore(samples.values),
+            contrastScore: LumaSampler.standardDeviation(samples.values),
+            overexposedRatio: LumaSampler.ratio(samples.values, above: 0.98),
+            underexposedRatio: LumaSampler.ratio(samples.values, below: 0.02)
         )
     }
 }
@@ -33,8 +33,24 @@ nonisolated enum BasicQualityAnalyzerError: Error {
     case invalidImageData
 }
 
+nonisolated enum ImageSharpnessScorer {
+    static func blurScore(cgImage: CGImage, maxDimension: Int) -> Float {
+        LumaSampler.tenengradScore(LumaSampler.sample(cgImage: cgImage, maxDimension: maxDimension))
+    }
+}
+
+nonisolated private struct LumaImage {
+    let values: [Float]
+    let width: Int
+    let height: Int
+
+    subscript(x: Int, y: Int) -> Float {
+        values[y * width + x]
+    }
+}
+
 nonisolated private enum LumaSampler {
-    static func sample(cgImage: CGImage, maxDimension: Int) -> [Float] {
+    static func sample(cgImage: CGImage, maxDimension: Int) -> LumaImage {
         let scale = min(
             1,
             CGFloat(maxDimension) / CGFloat(max(cgImage.width, cgImage.height))
@@ -54,7 +70,7 @@ nonisolated private enum LumaSampler {
             space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else {
-            return []
+            return LumaImage(values: [], width: 0, height: 0)
         }
 
         context.interpolationQuality = .low
@@ -71,7 +87,7 @@ nonisolated private enum LumaSampler {
                 samples.append(0.2126 * red + 0.7152 * green + 0.0722 * blue)
             }
         }
-        return samples
+        return LumaImage(values: samples, width: width, height: height)
     }
 
     static func exposureScore(_ samples: [Float]) -> Float {
@@ -90,10 +106,28 @@ nonisolated private enum LumaSampler {
         return sqrt(variance)
     }
 
-    static func edgeVariance(_ samples: [Float]) -> Float {
-        guard samples.count > 1 else { return 0 }
-        let diffs = zip(samples.dropFirst(), samples).map { abs($0 - $1) }
-        return min(1, diffs.reduce(0, +) / Float(diffs.count) * 4)
+    static func tenengradScore(_ image: LumaImage) -> Float {
+        guard image.width > 2, image.height > 2 else { return 0 }
+        var total: Float = 0
+        var count = 0
+        for y in 1..<(image.height - 1) {
+            for x in 1..<(image.width - 1) {
+                let topLeft = image[x - 1, y - 1]
+                let top = image[x, y - 1]
+                let topRight = image[x + 1, y - 1]
+                let left = image[x - 1, y]
+                let right = image[x + 1, y]
+                let bottomLeft = image[x - 1, y + 1]
+                let bottom = image[x, y + 1]
+                let bottomRight = image[x + 1, y + 1]
+                let gx = -topLeft - 2 * left - bottomLeft + topRight + 2 * right + bottomRight
+                let gy = -topLeft - 2 * top - topRight + bottomLeft + 2 * bottom + bottomRight
+                total += gx * gx + gy * gy
+                count += 1
+            }
+        }
+        guard count > 0 else { return 0 }
+        return min(1, total / Float(count) * 0.5)
     }
 
     static func ratio(_ samples: [Float], above threshold: Float) -> Float {

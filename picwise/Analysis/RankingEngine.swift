@@ -54,7 +54,9 @@ nonisolated struct RankingEngine: Sendable {
     private func score(_ feature: PhotoFeature) -> Float {
         let faceScore: Float
         if feature.faceCount > 0 {
-            faceScore = 0.6 * (feature.faceQuality ?? 0.5) + 0.4 * (feature.eyeOpenScore ?? 0.5)
+            faceScore = 0.45 * (feature.faceQuality ?? 0.5)
+                + 0.35 * (feature.eyeOpenScore ?? 0.5)
+                + 0.20 * (feature.faceSharpness ?? 0.5)
         } else {
             faceScore = 0.5
         }
@@ -73,6 +75,9 @@ nonisolated struct RankingEngine: Sendable {
         }
         if (feature.eyeOpenScore ?? 1.0) < 0.25 {
             value -= 0.4
+        }
+        if (feature.faceSharpness ?? 1.0) < 0.25 {
+            value -= 0.3
         }
         return value
     }

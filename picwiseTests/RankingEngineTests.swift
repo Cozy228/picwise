@@ -47,6 +47,24 @@ struct RankingEngineTests {
         #expect(ranked.assets[1].reasonCodes == [.similarButLowerQuality])
     }
 
+    @Test func faceSharpnessCanMoveBlurryFaceBelowSharpFace() {
+        let blurryFace = feature(faceSharpness: 0.05)
+        let sharpFace = feature(faceSharpness: 0.9)
+        let group = PhotoGroup(id: UUID(), assetIDs: [blurryFace.assetID, sharpFace.assetID], groupType: .similar)
+
+        let ranked = RankingEngine().rank(group: group, features: [blurryFace, sharpFace])
+
+        #expect(ranked.assets.first?.assetID == sharpFace.assetID)
+        #expect(ranked.assets.last?.reasonCodes == [.similarButLowerQuality])
+    }
+
+    @Test func scoreDisplayClampsUserVisibleValues() {
+        #expect(ScoreDisplay.clampedScore(-0.4) == 0)
+        #expect(ScoreDisplay.clampedScore(1.4) == 1)
+        #expect(ScoreDisplay.percentage(-0.4) == 0)
+        #expect(ScoreDisplay.percentage(1.4) == 100)
+    }
+
     private func feature(blur: Float, exposure: Float, contrast: Float) -> PhotoFeature {
         feature(id: UUID(), blur: blur, exposure: exposure, contrast: contrast)
     }
@@ -55,16 +73,18 @@ struct RankingEngineTests {
         id: UUID = UUID(),
         blur: Float = 0.8,
         exposure: Float = 0.8,
-        contrast: Float = 0.5
+        contrast: Float = 0.5,
+        faceSharpness: Float? = nil
     ) -> PhotoFeature {
         PhotoFeature(
             assetID: id,
             blurScore: blur,
             exposureScore: exposure,
             contrastScore: contrast,
-            faceCount: 0,
-            faceQuality: nil,
-            eyeOpenScore: nil,
+            faceCount: faceSharpness == nil ? 0 : 1,
+            faceQuality: faceSharpness == nil ? nil : 0.7,
+            eyeOpenScore: faceSharpness == nil ? nil : 0.7,
+            faceSharpness: faceSharpness,
             compositionScore: nil,
             featurePrintData: nil,
             createdAt: Date(timeIntervalSince1970: 0)

@@ -369,7 +369,7 @@ private struct FailingFeaturePrintExtractor: FeaturePrintExtracting {
 
 private struct FailingFaceAnalyzer: FaceAnalyzing {
     func analyzeFace(imageData: Data) async -> FaceFeature {
-        FaceFeature(faceCount: 0, faceQuality: nil, eyeOpenScore: nil, compositionScore: nil)
+        FaceFeature(faceCount: 0, faceQuality: nil, eyeOpenScore: nil, faceSharpness: nil, compositionScore: nil)
     }
 }
 
@@ -392,7 +392,7 @@ private struct FailingForDataBasicQualityAnalyzer: BasicQualityAnalyzing {
 
 private struct PipelineNeutralFaceAnalyzer: FaceAnalyzing {
     func analyzeFace(imageData: Data) async -> FaceFeature {
-        FaceFeature(faceCount: 0, faceQuality: nil, eyeOpenScore: nil, compositionScore: nil)
+        FaceFeature(faceCount: 0, faceQuality: nil, eyeOpenScore: nil, faceSharpness: nil, compositionScore: nil)
     }
 }
 

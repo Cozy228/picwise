@@ -33,6 +33,23 @@ actor SessionStore {
         return try decoder.decode(PickResultSnapshot.self, from: Data(contentsOf: url))
     }
 
+    func loadLatestResult() throws -> PickResultSnapshot? {
+        guard FileManager.default.fileExists(atPath: directory.path) else { return nil }
+        let urls = try FileManager.default.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: nil
+        )
+        .filter { url in
+            url.lastPathComponent.hasPrefix("result-") && url.pathExtension == "json"
+        }
+        let snapshots = try urls.map { url in
+            try decoder.decode(PickResultSnapshot.self, from: Data(contentsOf: url))
+        }
+        return snapshots.max { lhs, rhs in
+            lhs.session.createdAt < rhs.session.createdAt
+        }
+    }
+
     private func fileURL(for id: UUID) -> URL {
         directory.appending(path: "\(id.uuidString).json")
     }

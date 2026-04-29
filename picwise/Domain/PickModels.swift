@@ -50,6 +50,7 @@ nonisolated struct PhotoFeature: Codable, Equatable, Sendable {
     let faceCount: Int
     let faceQuality: Float?
     let eyeOpenScore: Float?
+    let faceSharpness: Float?
     let compositionScore: Float?
     let featurePrintData: Data?
     let createdAt: Date

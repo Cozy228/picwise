@@ -37,7 +37,12 @@ final class picwiseUITestsLaunchTests: XCTestCase {
         cancelButton.tap()
 
         XCTAssertTrue(app.buttons["Select Photos"].waitForExistence(timeout: 3))
-        app.buttons["Clear Local Data"].tap()
+        let clearButton = app.buttons["Clear Local Data"]
+        if !clearButton.isHittable {
+            app.swipeUp()
+        }
+        XCTAssertTrue(clearButton.waitForExistence(timeout: 3))
+        clearButton.tap()
         XCTAssertTrue(app.buttons["Select Photos"].exists)
     }
 }
