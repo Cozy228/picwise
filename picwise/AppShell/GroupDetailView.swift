@@ -7,73 +7,128 @@ struct GroupDetailView: View {
     let markBackup: (UUID, UUID) -> Void
     let markIgnore: (UUID, UUID) -> Void
 
+    private let columns = [
+        GridItem(.flexible(), spacing: 12),
+        GridItem(.flexible(), spacing: 12)
+    ]
+
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 24) {
                 if let recommended = group.assets.first {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Recommended")
-                            .font(.headline)
-                        PhotoThumbnailView(
-                            assetID: recommended.assetID,
-                            imageData: thumbnailDataByAssetID[recommended.assetID]
-                        )
-                        Text(ExplanationEngine().explain(reasonCodes: recommended.reasonCodes))
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
+                    recommendedSection(recommended)
                 }
 
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("Photos")
-                        .font(.headline)
-                    ForEach(group.assets, id: \.assetID) { asset in
-                        HStack(spacing: 12) {
-                            PhotoThumbnailView(
-                                assetID: asset.assetID,
-                                imageData: thumbnailDataByAssetID[asset.assetID]
-                            )
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(asset.decision.rawValue.capitalized)
-                                    .font(.subheadline.weight(.semibold))
-                                Text(String(format: "%.2f", asset.score))
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                Text(ExplanationEngine().explain(reasonCodes: asset.reasonCodes))
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                VStack(alignment: .leading, spacing: 6) {
-                                    if asset.decision != .keep && asset.decision != .single {
-                                        Button {
-                                            setBest(asset.assetID, group.id)
-                                        } label: {
-                                            Label("Set as Best", systemImage: "checkmark.circle")
-                                        }
-                                    }
-                                    if asset.decision != .backup {
-                                        Button {
-                                            markBackup(asset.assetID, group.id)
-                                        } label: {
-                                            Label("Mark Backup", systemImage: "tray")
-                                        }
-                                    }
-                                    if asset.decision != .ignore {
-                                        Button {
-                                            markIgnore(asset.assetID, group.id)
-                                        } label: {
-                                            Label("Ignore", systemImage: "xmark.circle")
-                                        }
-                                    }
-                                }
-                                .buttonStyle(.bordered)
-                            }
-                        }
-                    }
+                if group.assets.count > 1 {
+                    otherPhotosSection
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(24)
+            .padding(PicwiseTheme.contentPadding)
         }
-        .navigationTitle("Group")
+        .navigationTitle(group.group.groupType == .single ? "Photo" : "Group")
+    }
+
+    private func recommendedSection(_ asset: RankedAsset) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Recommended", systemImage: "star.fill")
+                .font(.headline)
+                .foregroundStyle(.accent)
+
+            PhotoThumbnailView(
+                imageData: thumbnailDataByAssetID[asset.assetID],
+                size: .large
+            )
+            .aspectRatio(4 / 3, contentMode: .fill)
+            .frame(maxWidth: .infinity)
+            .clipShape(.rect(cornerRadius: PicwiseTheme.cardCornerRadius))
+
+            scoreBar(score: asset.score, decision: asset.decision)
+
+            Text(ExplanationEngine().explain(reasonCodes: asset.reasonCodes))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var otherPhotosSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("All Photos")
+                .font(.headline)
+
+            LazyVGrid(columns: columns, spacing: 12) {
+                ForEach(group.assets, id: \.assetID) { asset in
+                    assetCard(asset)
+                }
+            }
+        }
+    }
+
+    private func assetCard(_ asset: RankedAsset) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            PhotoThumbnailView(
+                imageData: thumbnailDataByAssetID[asset.assetID],
+                size: .large
+            )
+            .aspectRatio(1, contentMode: .fill)
+            .frame(maxWidth: .infinity)
+            .clipShape(.rect(cornerRadius: PicwiseTheme.thumbnailCornerRadius))
+
+            decisionBadge(asset.decision)
+            scoreBar(score: asset.score, decision: asset.decision)
+
+            Text(ExplanationEngine().explain(reasonCodes: asset.reasonCodes))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+
+            actionButtons(for: asset)
+        }
+    }
+
+    private func decisionBadge(_ decision: PickDecision) -> some View {
+        Text(decision.rawValue.capitalized)
+            .font(.caption.bold())
+            .foregroundStyle(PicwiseTheme.decisionColor(for: decision))
+    }
+
+    private func scoreBar(score: Float, decision: PickDecision) -> some View {
+        let percentage = Int(score * 100)
+        return HStack(spacing: 8) {
+            ProgressView(value: Double(score), total: 1.0)
+                .tint(PicwiseTheme.decisionColor(for: decision))
+            Text("\(percentage)")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func actionButtons(for asset: RankedAsset) -> some View {
+        HStack(spacing: 8) {
+            if asset.decision != .keep && asset.decision != .single {
+                Button {
+                    setBest(asset.assetID, group.id)
+                } label: {
+                    Image(systemName: "checkmark.circle")
+                }
+                .accessibilityLabel("Set as Best")
+            }
+            if asset.decision != .backup {
+                Button {
+                    markBackup(asset.assetID, group.id)
+                } label: {
+                    Image(systemName: "tray")
+                }
+                .accessibilityLabel("Mark Backup")
+            }
+            if asset.decision != .ignore {
+                Button {
+                    markIgnore(asset.assetID, group.id)
+                } label: {
+                    Image(systemName: "xmark.circle")
+                }
+                .accessibilityLabel("Ignore")
+            }
+        }
+        .buttonStyle(.bordered)
     }
 }

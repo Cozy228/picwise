@@ -17,8 +17,7 @@ final class picwiseUITestsLaunchTests: XCTestCase {
         let app = XCUIApplication()
         app.launch()
 
-        XCTAssertTrue(app.buttons["Start Picking"].waitForExistence(timeout: 3))
-        XCTAssertTrue(app.staticTexts["Select photos. Picwise finds similar shots and recommends the best ones on your device."].exists)
+        XCTAssertTrue(app.buttons["Select Photos"].waitForExistence(timeout: 3))
         XCTAssertTrue(app.buttons["Privacy"].exists)
         XCTAssertTrue(app.buttons["Clear Local Data"].exists)
         XCTAssertFalse(app.staticTexts["Filters"].exists)
@@ -30,15 +29,15 @@ final class picwiseUITestsLaunchTests: XCTestCase {
         let app = XCUIApplication()
         app.launch()
 
-        XCTAssertTrue(app.buttons["Start Picking"].waitForExistence(timeout: 3))
-        app.buttons["Start Picking"].tap()
+        XCTAssertTrue(app.buttons["Select Photos"].waitForExistence(timeout: 3))
+        app.buttons["Select Photos"].tap()
 
         let cancelButton = app.buttons["Cancel"].firstMatch
         XCTAssertTrue(cancelButton.waitForExistence(timeout: 5))
         cancelButton.tap()
 
-        XCTAssertTrue(app.buttons["Start Picking"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["Select Photos"].waitForExistence(timeout: 3))
         app.buttons["Clear Local Data"].tap()
-        XCTAssertTrue(app.buttons["Start Picking"].exists)
+        XCTAssertTrue(app.buttons["Select Photos"].exists)
     }
 }
