@@ -1,6 +1,6 @@
 import Foundation
 
-struct PreferenceEvent: Codable, Equatable, Identifiable {
+nonisolated struct PreferenceEvent: Codable, Equatable, Identifiable, Sendable {
     var id: UUID
     let sessionID: UUID
     let groupID: UUID
@@ -28,7 +28,7 @@ struct PreferenceEvent: Codable, Equatable, Identifiable {
     }
 }
 
-enum PreferenceEventType: String, Codable, Equatable {
+nonisolated enum PreferenceEventType: String, Codable, Equatable, Sendable {
     case setBest
     case markBackup
     case markIgnore

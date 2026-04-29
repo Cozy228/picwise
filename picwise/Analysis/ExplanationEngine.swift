@@ -1,4 +1,4 @@
-struct ExplanationEngine {
+nonisolated struct ExplanationEngine: Sendable {
     func explain(reasonCodes: [ReasonCode]) -> String {
         let parts = reasonCodes.prefix(3).map { code in
             switch code {

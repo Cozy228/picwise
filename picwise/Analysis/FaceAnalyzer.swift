@@ -2,11 +2,11 @@ import Foundation
 import Vision
 import UIKit
 
-protocol FaceAnalyzing {
+nonisolated protocol FaceAnalyzing: Sendable {
     func analyzeFace(imageData: Data) async -> FaceFeature
 }
 
-struct FaceFeature: Codable, Equatable {
+nonisolated struct FaceFeature: Codable, Equatable, Sendable {
     let faceCount: Int
     let faceQuality: Float?
     let eyeOpenScore: Float?
@@ -30,5 +30,5 @@ actor FaceAnalyzer: FaceAnalyzing {
         }
     }
 
-    private static let neutralFaceFeature = FaceFeature(faceCount: 0, faceQuality: nil, eyeOpenScore: nil)
+    nonisolated private static let neutralFaceFeature = FaceFeature(faceCount: 0, faceQuality: nil, eyeOpenScore: nil)
 }

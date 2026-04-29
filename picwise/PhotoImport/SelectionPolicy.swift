@@ -1,4 +1,4 @@
-struct SelectionPolicy {
+nonisolated struct SelectionPolicy: Sendable {
     let minimumCount = 10
     let recommendedMaximumCount = 80
 
@@ -13,7 +13,7 @@ struct SelectionPolicy {
     }
 }
 
-enum SelectionValidationResult: Equatable {
+nonisolated enum SelectionValidationResult: Equatable, Sendable {
     case accepted
     case tooFew(minimum: Int)
     case tooManyRecommended(maximum: Int)

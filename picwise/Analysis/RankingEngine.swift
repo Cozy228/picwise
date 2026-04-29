@@ -1,6 +1,6 @@
 import Foundation
 
-struct RankingEngine {
+nonisolated struct RankingEngine: Sendable {
     func rank(group: PhotoGroup, features: [PhotoFeature]) -> RankedGroup {
         let featureByID = Dictionary(uniqueKeysWithValues: features.map { ($0.assetID, $0) })
         let ranked = group.assetIDs.compactMap { assetID -> RankedAsset? in

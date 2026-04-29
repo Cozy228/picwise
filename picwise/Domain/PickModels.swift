@@ -1,20 +1,20 @@
 import Foundation
 
-struct PickSession: Identifiable, Codable, Equatable {
+nonisolated struct PickSession: Identifiable, Codable, Equatable, Sendable {
     let id: UUID
     let createdAt: Date
     var status: PickSessionStatus
     var assetIDs: [UUID]
 }
 
-enum PickSessionStatus: String, Codable, Equatable {
+nonisolated enum PickSessionStatus: String, Codable, Equatable, Sendable {
     case selecting
     case analyzing
     case completed
     case cancelled
 }
 
-struct PickAsset: Identifiable, Codable, Equatable {
+nonisolated struct PickAsset: Identifiable, Codable, Equatable, Sendable {
     let id: UUID
     let sourceIdentifier: String?
     let originalFilename: String?
@@ -23,7 +23,7 @@ struct PickAsset: Identifiable, Codable, Equatable {
     let creationDate: Date?
 }
 
-struct PhotoFeature: Codable, Equatable {
+nonisolated struct PhotoFeature: Codable, Equatable, Sendable {
     let assetID: UUID
     let blurScore: Float
     let exposureScore: Float
@@ -35,38 +35,38 @@ struct PhotoFeature: Codable, Equatable {
     let createdAt: Date
 }
 
-struct PhotoGroup: Identifiable, Codable, Equatable {
+nonisolated struct PhotoGroup: Identifiable, Codable, Equatable, Sendable {
     let id: UUID
     var assetIDs: [UUID]
     var groupType: PhotoGroupType
 }
 
-enum PhotoGroupType: String, Codable, Equatable {
+nonisolated enum PhotoGroupType: String, Codable, Equatable, Sendable {
     case similar
     case single
 }
 
-enum PickDecision: String, Codable, Equatable {
+nonisolated enum PickDecision: String, Codable, Equatable, Sendable {
     case keep
     case backup
     case ignore
     case single
 }
 
-struct RankedAsset: Codable, Equatable {
+nonisolated struct RankedAsset: Codable, Equatable, Sendable {
     let assetID: UUID
     let score: Float
     let decision: PickDecision
     let reasonCodes: [ReasonCode]
 }
 
-struct RankedGroup: Identifiable, Codable, Equatable {
+nonisolated struct RankedGroup: Identifiable, Codable, Equatable, Sendable {
     let id: UUID
     let group: PhotoGroup
     var assets: [RankedAsset]
 }
 
-enum ReasonCode: String, Codable, Equatable {
+nonisolated enum ReasonCode: String, Codable, Equatable, Sendable {
     case sharper
     case betterExposure
     case betterFaceQuality

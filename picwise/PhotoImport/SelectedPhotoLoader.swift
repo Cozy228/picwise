@@ -1,15 +1,21 @@
 import Foundation
-import PhotosUI
+@preconcurrency import PhotosUI
 import SwiftUI
 
-struct SelectedPhotoLoadResult: Identifiable, Equatable {
+nonisolated struct SelectedPhotoLoadResult: Identifiable, Equatable, Sendable {
     let id: UUID
     let filename: String?
     let data: Data?
     let errorDescription: String?
 }
 
-actor SelectedPhotoLoader {
+@MainActor
+protocol SelectedPhotoLoading: AnyObject {
+    func load(items: [PhotosPickerItem]) async -> [SelectedPhotoLoadResult]
+}
+
+@MainActor
+final class SelectedPhotoLoader: SelectedPhotoLoading {
     func load(items: [PhotosPickerItem]) async -> [SelectedPhotoLoadResult] {
         var results: [SelectedPhotoLoadResult] = []
         for item in items {

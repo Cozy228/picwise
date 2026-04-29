@@ -1,6 +1,6 @@
 import Foundation
 
-struct FeatureDistanceKey: Hashable {
+nonisolated struct FeatureDistanceKey: Hashable, Sendable {
     let a: UUID
     let b: UUID
 
@@ -15,7 +15,7 @@ struct FeatureDistanceKey: Hashable {
     }
 }
 
-struct SimilarityGroupingEngine {
+nonisolated struct SimilarityGroupingEngine: Sendable {
     let timeBucketGap: TimeInterval
     let featureDistanceThreshold: Float
 

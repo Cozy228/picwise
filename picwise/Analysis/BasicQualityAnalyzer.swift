@@ -1,6 +1,6 @@
 import UIKit
 
-struct BasicQuality: Codable, Equatable {
+nonisolated struct BasicQuality: Codable, Equatable, Sendable {
     let blurScore: Float
     let exposureScore: Float
     let contrastScore: Float
@@ -26,11 +26,11 @@ actor BasicQualityAnalyzer {
     }
 }
 
-enum BasicQualityAnalyzerError: Error {
+nonisolated enum BasicQualityAnalyzerError: Error {
     case invalidImageData
 }
 
-private enum LumaSampler {
+nonisolated private enum LumaSampler {
     static func sample(cgImage: CGImage, maxDimension: Int) -> [Float] {
         let scale = min(
             1,
