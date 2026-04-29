@@ -43,20 +43,26 @@ struct GroupDetailView: View {
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                 VStack(alignment: .leading, spacing: 6) {
-                                    Button {
-                                        setBest(asset.assetID, group.id)
-                                    } label: {
-                                        Label("Set as Best", systemImage: "checkmark.circle")
+                                    if asset.decision != .keep && asset.decision != .single {
+                                        Button {
+                                            setBest(asset.assetID, group.id)
+                                        } label: {
+                                            Label("Set as Best", systemImage: "checkmark.circle")
+                                        }
                                     }
-                                    Button {
-                                        markBackup(asset.assetID, group.id)
-                                    } label: {
-                                        Label("Mark Backup", systemImage: "tray")
+                                    if asset.decision != .backup {
+                                        Button {
+                                            markBackup(asset.assetID, group.id)
+                                        } label: {
+                                            Label("Mark Backup", systemImage: "tray")
+                                        }
                                     }
-                                    Button {
-                                        markIgnore(asset.assetID, group.id)
-                                    } label: {
-                                        Label("Ignore", systemImage: "xmark.circle")
+                                    if asset.decision != .ignore {
+                                        Button {
+                                            markIgnore(asset.assetID, group.id)
+                                        } label: {
+                                            Label("Ignore", systemImage: "xmark.circle")
+                                        }
                                     }
                                 }
                                 .buttonStyle(.bordered)
