@@ -25,12 +25,14 @@ actor FeaturePrintExtractor: FeaturePrintExtracting {
     private var observationByAssetID: [UUID: VNFeaturePrintObservation] = [:]
 
     func extractFeaturePrint(from imageData: Data, assetID: UUID) async -> FeaturePrintDescriptor? {
+        guard !Task.isCancelled else { return nil }
         guard let cgImage = UIImage(data: imageData)?.cgImage else { return nil }
 
         let request = VNGenerateImageFeaturePrintRequest()
         let handler = VNImageRequestHandler(cgImage: cgImage)
         do {
             try handler.perform([request])
+            guard !Task.isCancelled else { return nil }
             guard let observation = request.results?.first else { return nil }
             let data = try NSKeyedArchiver.archivedData(
                 withRootObject: observation,

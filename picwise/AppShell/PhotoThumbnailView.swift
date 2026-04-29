@@ -4,6 +4,7 @@ import UIKit
 struct PhotoThumbnailView: View {
     let imageData: Data?
     var size: ThumbnailSize = .small
+    @State private var decodedImage: UIImage?
 
     enum ThumbnailSize {
         case small
@@ -21,8 +22,8 @@ struct PhotoThumbnailView: View {
 
     var body: some View {
         Group {
-            if let imageData, let image = UIImage(data: imageData) {
-                Image(uiImage: image)
+            if let decodedImage {
+                Image(uiImage: decodedImage)
                     .resizable()
                     .scaledToFill()
             } else {
@@ -35,6 +36,17 @@ struct PhotoThumbnailView: View {
         )
         .clipShape(.rect(cornerRadius: cornerRadius))
         .accessibilityLabel("Photo")
+        .task(id: imageData) {
+            guard let imageData else {
+                decodedImage = nil
+                return
+            }
+            let image = await Task.detached(priority: .utility) {
+                UIImage(data: imageData)
+            }.value
+            guard !Task.isCancelled else { return }
+            decodedImage = image
+        }
     }
 
     private var placeholder: some View {

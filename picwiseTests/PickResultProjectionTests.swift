@@ -21,6 +21,9 @@ struct PickResultProjectionTests {
         )
 
         #expect(projected.keepAssetIDs == [second])
+        #expect(projected.keepItems == [
+            PickResultItem(assetID: second, groupID: group.id, decision: .keep)
+        ])
     }
 
     @Test func backupAndIgnoreOverridesUpdateProjection() {

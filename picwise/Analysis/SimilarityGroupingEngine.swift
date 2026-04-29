@@ -20,38 +20,95 @@ nonisolated struct SimilarityGroupingEngine: Sendable {
     let featureDistanceThreshold: Float
 
     func group(assets: [PickAsset], distances: [FeatureDistanceKey: Float]) -> [PhotoGroup] {
-        let sorted = assets.sorted {
-            ($0.creationDate ?? .distantPast) < ($1.creationDate ?? .distantPast)
-        }
-        var groupedAssets: [[PickAsset]] = []
+        let sorted = Self.sortedForGrouping(assets, timeBucketGap: timeBucketGap)
+        var adjacency = Dictionary(uniqueKeysWithValues: sorted.map { ($0.id, Set<UUID>()) })
 
-        for asset in sorted {
-            if let last = groupedAssets.last, shouldJoin(asset, with: last, distances: distances) {
-                groupedAssets[groupedAssets.count - 1].append(asset)
-            } else {
-                groupedAssets.append([asset])
+        for lhsIndex in sorted.indices {
+            for rhsIndex in sorted.indices where rhsIndex > lhsIndex {
+                let lhs = sorted[lhsIndex]
+                let rhs = sorted[rhsIndex]
+                guard Self.isWithinTimeBucket(lhs, rhs, timeBucketGap: timeBucketGap) else {
+                    continue
+                }
+                guard distances[FeatureDistanceKey(lhs.id, rhs.id), default: .greatestFiniteMagnitude] <= featureDistanceThreshold else {
+                    continue
+                }
+                adjacency[lhs.id, default: []].insert(rhs.id)
+                adjacency[rhs.id, default: []].insert(lhs.id)
             }
+        }
+
+        var visited: Set<UUID> = []
+        var groupedAssets: [[PickAsset]] = []
+        for asset in sorted where !visited.contains(asset.id) {
+            var componentIDs: [UUID] = []
+            var stack = [asset.id]
+            visited.insert(asset.id)
+
+            while let current = stack.popLast() {
+                componentIDs.append(current)
+                for next in adjacency[current, default: []] where !visited.contains(next) {
+                    visited.insert(next)
+                    stack.append(next)
+                }
+            }
+
+            let component = sorted.filter { componentIDs.contains($0.id) }
+            groupedAssets.append(component)
         }
 
         return groupedAssets.map { groupAssets in
             PhotoGroup(
-                id: UUID(),
+                id: groupAssets.first?.id ?? UUID(),
                 assetIDs: groupAssets.map(\.id),
                 groupType: groupAssets.count >= 2 ? .similar : .single
             )
         }
     }
 
-    private func shouldJoin(
-        _ asset: PickAsset,
-        with group: [PickAsset],
-        distances: [FeatureDistanceKey: Float]
-    ) -> Bool {
-        guard let previous = group.last else { return false }
-        let timeDistance = abs((asset.creationDate ?? .distantPast)
-            .timeIntervalSince(previous.creationDate ?? .distantPast))
-        guard timeDistance <= timeBucketGap else { return false }
+    static func sortedForGrouping(
+        _ assets: [PickAsset],
+        timeBucketGap: TimeInterval = 30
+    ) -> [PickAsset] {
+        assets.sorted { lhs, rhs in
+            let lhsKey = sortKey(lhs, timeBucketGap: timeBucketGap)
+            let rhsKey = sortKey(rhs, timeBucketGap: timeBucketGap)
+            if lhsKey.time != rhsKey.time {
+                return lhsKey.time < rhsKey.time
+            }
+            return lhsKey.stableID < rhsKey.stableID
+        }
+    }
 
-        return distances[FeatureDistanceKey(asset.id, previous.id), default: .greatestFiniteMagnitude] <= featureDistanceThreshold
+    static func isWithinTimeBucket(
+        _ lhs: PickAsset,
+        _ rhs: PickAsset,
+        timeBucketGap: TimeInterval
+    ) -> Bool {
+        guard let lhsTime = groupingTime(lhs, timeBucketGap: timeBucketGap),
+              let rhsTime = groupingTime(rhs, timeBucketGap: timeBucketGap) else {
+            return false
+        }
+        return abs(rhsTime - lhsTime) <= timeBucketGap
+    }
+
+    private static func sortKey(
+        _ asset: PickAsset,
+        timeBucketGap: TimeInterval
+    ) -> (time: TimeInterval, stableID: String) {
+        (
+            groupingTime(asset, timeBucketGap: timeBucketGap) ?? .greatestFiniteMagnitude,
+            asset.sourceIdentifier ?? asset.originalFilename ?? asset.id.uuidString
+        )
+    }
+
+    private static func groupingTime(_ asset: PickAsset, timeBucketGap: TimeInterval) -> TimeInterval? {
+        if let creationDate = asset.creationDate {
+            return creationDate.timeIntervalSinceReferenceDate
+        }
+        if let selectionIndex = asset.selectionIndex {
+            return TimeInterval(selectionIndex) * timeBucketGap
+        }
+        return nil
     }
 }

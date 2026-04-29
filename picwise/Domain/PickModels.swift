@@ -21,6 +21,25 @@ nonisolated struct PickAsset: Identifiable, Codable, Equatable, Sendable {
     let width: Int
     let height: Int
     let creationDate: Date?
+    let selectionIndex: Int?
+
+    init(
+        id: UUID,
+        sourceIdentifier: String?,
+        originalFilename: String?,
+        width: Int,
+        height: Int,
+        creationDate: Date?,
+        selectionIndex: Int? = nil
+    ) {
+        self.id = id
+        self.sourceIdentifier = sourceIdentifier
+        self.originalFilename = originalFilename
+        self.width = width
+        self.height = height
+        self.creationDate = creationDate
+        self.selectionIndex = selectionIndex
+    }
 }
 
 nonisolated struct PhotoFeature: Codable, Equatable, Sendable {
@@ -31,6 +50,7 @@ nonisolated struct PhotoFeature: Codable, Equatable, Sendable {
     let faceCount: Int
     let faceQuality: Float?
     let eyeOpenScore: Float?
+    let compositionScore: Float?
     let featurePrintData: Data?
     let createdAt: Date
 }
@@ -64,6 +84,21 @@ nonisolated struct RankedGroup: Identifiable, Codable, Equatable, Sendable {
     let id: UUID
     let group: PhotoGroup
     var assets: [RankedAsset]
+}
+
+nonisolated struct PickResultItem: Identifiable, Codable, Equatable, Sendable {
+    var id: UUID { assetID }
+    let assetID: UUID
+    let groupID: UUID
+    let decision: PickDecision
+}
+
+nonisolated struct PickResultSnapshot: Codable, Equatable, Sendable {
+    let session: PickSession
+    let assets: [PickAsset]
+    let features: [PhotoFeature]
+    let groups: [RankedGroup]
+    let failedAssetIDs: [UUID]
 }
 
 nonisolated enum ReasonCode: String, Codable, Equatable, Sendable {

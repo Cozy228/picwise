@@ -28,18 +28,57 @@ nonisolated struct AnalysisProgress: Equatable, Sendable {
     let message: String
 }
 
+nonisolated struct AnalysisOutput: Equatable, Sendable {
+    let groups: [RankedGroup]
+    let features: [PhotoFeature]
+    let failedAssetIDs: [UUID]
+}
+
+nonisolated struct AnalysisConfiguration: Equatable, Sendable {
+    let timeBucketGap: TimeInterval
+    let featureDistanceThreshold: Float
+
+    static let `default` = AnalysisConfiguration(
+        timeBucketGap: 30,
+        featureDistanceThreshold: 0.35
+    )
+}
+
 nonisolated struct AnalysisPipeline: Sendable {
     let analyzers: AnalysisDependencies
+    let configuration: AnalysisConfiguration
+
+    init(
+        analyzers: AnalysisDependencies,
+        configuration: AnalysisConfiguration = .default
+    ) {
+        self.analyzers = analyzers
+        self.configuration = configuration
+    }
 
     func run(
         assets: [PickAsset],
         imageDataByAssetID: [UUID: Data],
         onProgress: @MainActor (AnalysisProgress) -> Void
         ) async throws -> [RankedGroup] {
+        let output = try await analyze(
+            assets: assets,
+            imageDataByAssetID: imageDataByAssetID,
+            onProgress: onProgress
+        )
+        return output.groups
+    }
+
+    func analyze(
+        assets: [PickAsset],
+        imageDataByAssetID: [UUID: Data],
+        onProgress: @MainActor (AnalysisProgress) -> Void
+        ) async throws -> AnalysisOutput {
         await analyzers.featurePrintExtractor.clearCachedFeaturePrints()
         do {
             var features: [PhotoFeature] = []
             var featurePrintByAssetID: [UUID: FeaturePrintDescriptor] = [:]
+            var failedAssetIDs: [UUID] = []
 
             for asset in assets {
                 try Task.checkCancellation()
@@ -50,13 +89,16 @@ nonisolated struct AnalysisPipeline: Sendable {
                 } catch is CancellationError {
                     throw CancellationError()
                 } catch {
+                    failedAssetIDs.append(asset.id)
                     continue
                 }
                 let face = await analyzers.faceAnalyzer.analyzeFace(imageData: imageData)
+                try Task.checkCancellation()
                 let featurePrint = await analyzers.featurePrintExtractor.extractFeaturePrint(
                     from: imageData,
                     assetID: asset.id
                 )
+                try Task.checkCancellation()
                 if let featurePrint {
                     featurePrintByAssetID[asset.id] = featurePrint
                 }
@@ -69,18 +111,28 @@ nonisolated struct AnalysisPipeline: Sendable {
                     faceCount: face.faceCount,
                     faceQuality: face.faceQuality,
                     eyeOpenScore: face.eyeOpenScore,
+                    compositionScore: face.compositionScore,
                     featurePrintData: featurePrint?.data,
                     createdAt: Date()
                 ))
 
                 await onProgress(AnalysisProgress(
-                    processedCount: features.count,
+                    processedCount: features.count + failedAssetIDs.count,
                     totalCount: assets.count,
                     message: "Analyzing on device..."
                 ))
             }
 
-            let groupingEngine = SimilarityGroupingEngine(timeBucketGap: 30, featureDistanceThreshold: 0.35)
+            await onProgress(AnalysisProgress(
+                processedCount: assets.count,
+                totalCount: assets.count,
+                message: "Finding similar photos..."
+            ))
+
+            let groupingEngine = SimilarityGroupingEngine(
+                timeBucketGap: configuration.timeBucketGap,
+                featureDistanceThreshold: configuration.featureDistanceThreshold
+            )
             let analyzedAssetIDs = Set(features.map(\.assetID))
             let analyzedAssets = assets.filter { analyzedAssetIDs.contains($0.id) }
             let distances = await featureDistances(
@@ -88,9 +140,18 @@ nonisolated struct AnalysisPipeline: Sendable {
                 featurePrintByAssetID: featurePrintByAssetID,
                 timeBucketGap: groupingEngine.timeBucketGap
             )
+            await onProgress(AnalysisProgress(
+                processedCount: assets.count,
+                totalCount: assets.count,
+                message: "Ranking groups..."
+            ))
             let groups = groupingEngine.group(assets: analyzedAssets, distances: distances)
             await analyzers.featurePrintExtractor.clearCachedFeaturePrints()
-            return groups.map { analyzers.rankingEngine.rank(group: $0, features: features) }
+            return AnalysisOutput(
+                groups: groups.map { analyzers.rankingEngine.rank(group: $0, features: features) },
+                features: features,
+                failedAssetIDs: failedAssetIDs
+            )
         } catch {
             await analyzers.featurePrintExtractor.clearCachedFeaturePrints()
             throw error
@@ -103,32 +164,32 @@ nonisolated struct AnalysisPipeline: Sendable {
         timeBucketGap: TimeInterval
     ) async -> [FeatureDistanceKey: Float] {
         var distances: [FeatureDistanceKey: Float] = [:]
-        let sortedAssets = assets.sorted {
-            ($0.creationDate ?? .distantPast) < ($1.creationDate ?? .distantPast)
-        }
+        let sortedAssets = SimilarityGroupingEngine.sortedForGrouping(
+            assets,
+            timeBucketGap: timeBucketGap
+        )
         for lhsIndex in sortedAssets.indices {
-            let rhsIndex = sortedAssets.index(after: lhsIndex)
-            guard rhsIndex < sortedAssets.endIndex else { break }
+            for rhsIndex in sortedAssets.indices where rhsIndex > lhsIndex {
+                let lhs = sortedAssets[lhsIndex]
+                let rhs = sortedAssets[rhsIndex]
+                guard SimilarityGroupingEngine.isWithinTimeBucket(lhs, rhs, timeBucketGap: timeBucketGap) else {
+                    continue
+                }
+                guard
+                    let lhsFeaturePrint = featurePrintByAssetID[lhs.id],
+                    let rhsFeaturePrint = featurePrintByAssetID[rhs.id]
+                else {
+                    continue
+                }
 
-            let lhs = sortedAssets[lhsIndex]
-            let rhs = sortedAssets[rhsIndex]
-            let timeDistance = abs((rhs.creationDate ?? .distantPast)
-                .timeIntervalSince(lhs.creationDate ?? .distantPast))
-            guard timeDistance <= timeBucketGap else { continue }
-            guard
-                let lhsFeaturePrint = featurePrintByAssetID[lhs.id],
-                let rhsFeaturePrint = featurePrintByAssetID[rhs.id]
-            else {
-                continue
-            }
-
-            let key = FeatureDistanceKey(lhs.id, rhs.id)
-            if let distance = await analyzers.featurePrintExtractor.distance(
-                between: lhsFeaturePrint,
-                and: rhsFeaturePrint,
-                assetPair: key
-            ) {
-                distances[key] = distance
+                let key = FeatureDistanceKey(lhs.id, rhs.id)
+                if let distance = await analyzers.featurePrintExtractor.distance(
+                    between: lhsFeaturePrint,
+                    and: rhsFeaturePrint,
+                    assetPair: key
+                ) {
+                    distances[key] = distance
+                }
             }
         }
         return distances

@@ -22,6 +22,62 @@ struct AppModelTests {
         #expect(model.screen == .home)
     }
 
+    @Test @MainActor func keepListCanReturnToGroupsAndStartNewPick() {
+        let assetID = UUID()
+        let groupID = UUID()
+        let model = AppModel()
+        model.finishAnalysis(groups: [
+            RankedGroup(
+                id: groupID,
+                group: PhotoGroup(id: groupID, assetIDs: [assetID], groupType: .single),
+                assets: [
+                    RankedAsset(assetID: assetID, score: 0.8, decision: .single, reasonCodes: [])
+                ]
+            )
+        ])
+
+        model.showKeepList()
+        #expect(model.screen == .keepList)
+
+        model.backToGroups()
+        #expect(model.screen == .groups)
+
+        model.showKeepList()
+        model.startNewPick()
+
+        #expect(model.screen == .home)
+        #expect(model.rankedGroups.isEmpty)
+        #expect(model.keepSummary.keepAssetIDs.isEmpty)
+    }
+
+    @Test @MainActor func cancelAnalysisClearsTemporaryState() async throws {
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        let model = AppModel(
+            analysisPipeline: AnalysisPipeline(analyzers: .stub()),
+            sessionStore: SessionStore(directory: directory.appending(path: "sessions")),
+            preferenceEventStore: PreferenceEventStore(directory: directory.appending(path: "preferences")),
+            cacheStore: CacheStore(directory: directory)
+        )
+        let imageData = try SyntheticImageFactory.jpegData(width: 80, height: 80, color: .red)
+        let photos = (0..<10).map { index in
+            SelectedPhotoLoadResult(
+                id: UUID(),
+                filename: "\(index).jpg",
+                data: imageData,
+                errorDescription: nil
+            )
+        }
+        try await model.analyzeLoadedPhotos(photos)
+
+        model.cancelAnalysis()
+
+        #expect(model.currentSessionID == nil)
+        #expect(model.thumbnailDataByAssetID.isEmpty)
+        #expect(model.reviewImageDataByAssetID.isEmpty)
+        #expect(model.latestThumbnailData == nil)
+        #expect(model.selectionWarning == nil)
+    }
+
     @Test @MainActor func fewerThanTenSelectedPhotosShowsValidationWarning() {
         let model = AppModel()
 
@@ -35,6 +91,24 @@ struct AppModelTests {
         let model = AppModel()
 
         model.validateSelection(count: 10)
+
+        #expect(model.selectionWarning == nil)
+        #expect(model.screen == .analyzing)
+    }
+
+    @Test @MainActor func aboveRecommendedSelectionRequiresConfirmation() {
+        let model = AppModel()
+
+        model.validateSelection(count: 81)
+
+        #expect(model.selectionWarning == .tooManyRecommended(maximum: 80))
+        #expect(model.screen == .home)
+    }
+
+    @Test @MainActor func confirmedAboveRecommendedSelectionStartsAnalysis() {
+        let model = AppModel()
+
+        model.validateSelection(count: 81, allowAboveRecommended: true)
 
         #expect(model.selectionWarning == nil)
         #expect(model.screen == .analyzing)
@@ -110,6 +184,78 @@ struct AppModelTests {
         #expect(model.progress.totalCount == 10)
         #expect(model.rankedGroups.isEmpty == false)
         #expect(model.thumbnailDataByAssetID.count == 10)
+    }
+
+    @Test @MainActor func loadedPhotoFailuresDoNotInvalidateOriginalSelection() async throws {
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        let sessionStore = SessionStore(directory: directory.appending(path: "sessions"))
+        let model = AppModel(
+            analysisPipeline: AnalysisPipeline(analyzers: .stub()),
+            sessionStore: sessionStore,
+            preferenceEventStore: PreferenceEventStore(directory: directory.appending(path: "preferences")),
+            cacheStore: CacheStore(directory: directory)
+        )
+        let imageData = try SyntheticImageFactory.jpegData(width: 80, height: 80, color: .red)
+        var photos = (0..<9).map { index in
+            SelectedPhotoLoadResult(
+                id: UUID(),
+                filename: "\(index).jpg",
+                data: imageData,
+                errorDescription: nil
+            )
+        }
+        let failedID = UUID()
+        photos.append(SelectedPhotoLoadResult(
+            id: failedID,
+            filename: "failed.jpg",
+            data: nil,
+            errorDescription: "No data returned."
+        ))
+
+        try await model.analyzeLoadedPhotos(photos)
+
+        #expect(model.screen == .groups)
+        #expect(model.thumbnailDataByAssetID.count == 9)
+        #expect(model.failedPhotoCount == 1)
+        #expect(model.selectionWarning == nil)
+        let sessionID = try #require(model.currentSessionID)
+        let snapshot = try #require(try await sessionStore.loadResult(sessionID: sessionID))
+        #expect(snapshot.assets.count == 9)
+        #expect(snapshot.failedAssetIDs == [failedID])
+    }
+
+    @Test @MainActor func analysisFailuresAreReportedToModel() async throws {
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        let sessionStore = SessionStore(directory: directory.appending(path: "sessions"))
+        let model = AppModel(
+            analysisPipeline: AnalysisPipeline(analyzers: AnalysisDependencies(
+                basicQualityAnalyzer: FailingFirstBasicQualityAnalyzer(),
+            faceAnalyzer: NeutralFaceAnalyzer(),
+                featurePrintExtractor: StubFeaturePrintExtractor(),
+                rankingEngine: RankingEngine()
+            )),
+            sessionStore: sessionStore,
+            preferenceEventStore: PreferenceEventStore(directory: directory.appending(path: "preferences")),
+            cacheStore: CacheStore(directory: directory)
+        )
+        let imageData = try SyntheticImageFactory.jpegData(width: 80, height: 80, color: .red)
+        let photos = (0..<10).map { index in
+            SelectedPhotoLoadResult(
+                id: UUID(),
+                filename: "\(index).jpg",
+                data: imageData,
+                errorDescription: nil
+            )
+        }
+
+        try await model.analyzeLoadedPhotos(photos)
+
+        #expect(model.screen == .groups)
+        #expect(model.failedPhotoCount == 1)
+        #expect(model.rankedGroups.flatMap { $0.group.assetIDs }.count == 9)
+        let sessionID = try #require(model.currentSessionID)
+        let snapshot = try #require(try await sessionStore.loadResult(sessionID: sessionID))
+        #expect(snapshot.failedAssetIDs == [photos[0].id])
     }
 
     @Test @MainActor func loadedPhotosPassDownsampledAnalysisDataToPipeline() async throws {
@@ -246,6 +392,36 @@ struct AppModelTests {
         #expect(model.thumbnailDataByAssetID.isEmpty)
     }
 
+    @Test @MainActor func loadedPhotosPersistResultSnapshot() async throws {
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        let sessionStore = SessionStore(directory: directory.appending(path: "sessions"))
+        let model = AppModel(
+            analysisPipeline: AnalysisPipeline(analyzers: .stub()),
+            sessionStore: sessionStore,
+            preferenceEventStore: PreferenceEventStore(directory: directory.appending(path: "preferences")),
+            cacheStore: CacheStore(directory: directory)
+        )
+        let imageData = try SyntheticImageFactory.jpegData(width: 80, height: 80, color: .red)
+        let photos = (0..<10).map { index in
+            SelectedPhotoLoadResult(
+                id: UUID(),
+                filename: "\(index).jpg",
+                data: imageData,
+                errorDescription: nil
+            )
+        }
+
+        try await model.analyzeLoadedPhotos(photos)
+
+        let sessionID = try #require(model.currentSessionID)
+        let snapshot = try #require(try await sessionStore.loadResult(sessionID: sessionID))
+        #expect(snapshot.session.status == .completed)
+        #expect(snapshot.assets.count == 10)
+        #expect(snapshot.features.count == 10)
+        #expect(snapshot.groups == model.rankedGroups)
+        #expect(snapshot.failedAssetIDs == [])
+    }
+
     @Test @MainActor func setBestPersistsPreferenceEvent() async throws {
         let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
         let preferenceStore = PreferenceEventStore(directory: directory.appending(path: "preferences"))
@@ -344,6 +520,24 @@ private actor RecordingBasicQualityAnalyzer: BasicQualityAnalyzing {
 
 private struct NeutralFaceAnalyzer: FaceAnalyzing {
     func analyzeFace(imageData: Data) async -> FaceFeature {
-        FaceFeature(faceCount: 0, faceQuality: nil, eyeOpenScore: nil)
+        FaceFeature(faceCount: 0, faceQuality: nil, eyeOpenScore: nil, compositionScore: nil)
+    }
+}
+
+private actor FailingFirstBasicQualityAnalyzer: BasicQualityAnalyzing {
+    private var shouldFail = true
+
+    func analyze(imageData: Data) async throws -> BasicQuality {
+        if shouldFail {
+            shouldFail = false
+            throw BasicQualityAnalyzerError.invalidImageData
+        }
+        return BasicQuality(
+            blurScore: 0.8,
+            exposureScore: 0.8,
+            contrastScore: 0.5,
+            overexposedRatio: 0,
+            underexposedRatio: 0
+        )
     }
 }

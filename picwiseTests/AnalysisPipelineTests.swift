@@ -39,7 +39,7 @@ struct AnalysisPipelineTests {
             progressValues.append(progress)
         }
 
-        #expect(progressValues.map(\.processedCount) == [1, 2, 3])
+        #expect(Array(progressValues.map(\.processedCount).prefix(3)) == [1, 2, 3])
     }
 
     @Test func featurePrintDistanceControlsGrouping() async throws {
@@ -134,8 +134,113 @@ struct AnalysisPipelineTests {
         let requestedPairs = await extractor.requestedPairs
         #expect(requestedPairs == [
             FeatureDistanceKey(assets[0].id, assets[1].id),
+            FeatureDistanceKey(assets[0].id, assets[2].id),
             FeatureDistanceKey(assets[1].id, assets[2].id)
         ])
+    }
+
+    @Test func bucketWideSimilarityCanBridgeAcrossAnOutlier() async throws {
+        let first = PickAsset(
+            id: UUID(),
+            sourceIdentifier: "first",
+            originalFilename: nil,
+            width: 100,
+            height: 100,
+            creationDate: Date(timeIntervalSince1970: 0)
+        )
+        let outlier = PickAsset(
+            id: UUID(),
+            sourceIdentifier: "outlier",
+            originalFilename: nil,
+            width: 100,
+            height: 100,
+            creationDate: Date(timeIntervalSince1970: 1)
+        )
+        let third = PickAsset(
+            id: UUID(),
+            sourceIdentifier: "third",
+            originalFilename: nil,
+            width: 100,
+            height: 100,
+            creationDate: Date(timeIntervalSince1970: 2)
+        )
+        let pipeline = AnalysisPipeline(analyzers: .stub(
+            featurePrintExtractor: StubFeaturePrintExtractor(distances: [
+                FeatureDistanceKey(first.id, outlier.id): 0.9,
+                FeatureDistanceKey(outlier.id, third.id): 0.9,
+                FeatureDistanceKey(first.id, third.id): 0.1
+            ])
+        ))
+
+        let groups = try await pipeline.run(
+            assets: [first, outlier, third],
+            imageDataByAssetID: [
+                first.id: Data(first.id.uuidString.utf8),
+                outlier.id: Data(outlier.id.uuidString.utf8),
+                third.id: Data(third.id.uuidString.utf8)
+            ]
+        ) { _ in }
+
+        #expect(groups.map { $0.group.assetIDs } == [[first.id, third.id], [outlier.id]])
+    }
+
+    @Test func groupingProgressReportsPostAnalysisStages() async throws {
+        let assets = (0..<2).map { index in
+            PickAsset(
+                id: UUID(),
+                sourceIdentifier: "\(index)",
+                originalFilename: nil,
+                width: 100,
+                height: 100,
+                creationDate: Date(timeIntervalSince1970: TimeInterval(index))
+            )
+        }
+        let pipeline = AnalysisPipeline(analyzers: .stub())
+        var messages: [String] = []
+
+        _ = try await pipeline.run(
+            assets: assets,
+            imageDataByAssetID: Dictionary(uniqueKeysWithValues: assets.map { ($0.id, Data("image".utf8)) })
+        ) { progress in
+            messages.append(progress.message)
+        }
+
+        #expect(Array(messages.suffix(2)) == ["Finding similar photos...", "Ranking groups..."])
+    }
+
+    @Test func analysisConfigurationControlsGroupingThreshold() async throws {
+        let first = PickAsset(
+            id: UUID(),
+            sourceIdentifier: "first",
+            originalFilename: nil,
+            width: 100,
+            height: 100,
+            creationDate: Date(timeIntervalSince1970: 0)
+        )
+        let second = PickAsset(
+            id: UUID(),
+            sourceIdentifier: "second",
+            originalFilename: nil,
+            width: 100,
+            height: 100,
+            creationDate: Date(timeIntervalSince1970: 1)
+        )
+        let pipeline = AnalysisPipeline(
+            analyzers: .stub(featurePrintExtractor: StubFeaturePrintExtractor(
+                distances: [FeatureDistanceKey(first.id, second.id): 0.4]
+            )),
+            configuration: AnalysisConfiguration(timeBucketGap: 30, featureDistanceThreshold: 0.45)
+        )
+
+        let groups = try await pipeline.run(
+            assets: [first, second],
+            imageDataByAssetID: [
+                first.id: Data(first.id.uuidString.utf8),
+                second.id: Data(second.id.uuidString.utf8)
+            ]
+        ) { _ in }
+
+        #expect(groups.map { $0.group.assetIDs } == [[first.id, second.id]])
     }
 
     @Test func basicQualityFailureSkipsOnlyThatAsset() async throws {
@@ -188,6 +293,45 @@ struct AnalysisPipelineTests {
         #expect(groups.map { $0.group.assetIDs } == [[assets[1].id, assets[2].id]])
     }
 
+    @Test func basicQualityFailureReportsFailedAsset() async throws {
+        let badData = Data("bad".utf8)
+        let assets = [
+            PickAsset(
+                id: UUID(),
+                sourceIdentifier: "bad",
+                originalFilename: nil,
+                width: 100,
+                height: 100,
+                creationDate: Date(timeIntervalSince1970: 0)
+            ),
+            PickAsset(
+                id: UUID(),
+                sourceIdentifier: "good",
+                originalFilename: nil,
+                width: 100,
+                height: 100,
+                creationDate: Date(timeIntervalSince1970: 1)
+            )
+        ]
+        let pipeline = AnalysisPipeline(analyzers: AnalysisDependencies(
+            basicQualityAnalyzer: FailingForDataBasicQualityAnalyzer(failingData: badData),
+            faceAnalyzer: PipelineNeutralFaceAnalyzer(),
+            featurePrintExtractor: StubFeaturePrintExtractor(),
+            rankingEngine: RankingEngine()
+        ))
+
+        let output = try await pipeline.analyze(
+            assets: assets,
+            imageDataByAssetID: [
+                assets[0].id: badData,
+                assets[1].id: Data("good".utf8)
+            ]
+        ) { _ in }
+
+        #expect(output.failedAssetIDs == [assets[0].id])
+        #expect(output.groups.flatMap { $0.group.assetIDs } == [assets[1].id])
+    }
+
     @Test func cancellationThrowsCancellationError() async throws {
         let pipeline = AnalysisPipeline(analyzers: .slowStub())
         let asset = PickAsset(
@@ -225,7 +369,7 @@ private struct FailingFeaturePrintExtractor: FeaturePrintExtracting {
 
 private struct FailingFaceAnalyzer: FaceAnalyzing {
     func analyzeFace(imageData: Data) async -> FaceFeature {
-        FaceFeature(faceCount: 0, faceQuality: nil, eyeOpenScore: nil)
+        FaceFeature(faceCount: 0, faceQuality: nil, eyeOpenScore: nil, compositionScore: nil)
     }
 }
 
@@ -248,7 +392,7 @@ private struct FailingForDataBasicQualityAnalyzer: BasicQualityAnalyzing {
 
 private struct PipelineNeutralFaceAnalyzer: FaceAnalyzing {
     func analyzeFace(imageData: Data) async -> FaceFeature {
-        FaceFeature(faceCount: 0, faceQuality: nil, eyeOpenScore: nil)
+        FaceFeature(faceCount: 0, faceQuality: nil, eyeOpenScore: nil, compositionScore: nil)
     }
 }
 

@@ -3,6 +3,10 @@ import UIKit
 @testable import picwise
 
 struct BasicQualityAnalyzerTests {
+    @Test func samplesAtMVPRequiredDimension() {
+        #expect(BasicQualityAnalyzer.sampleMaxDimension == 512)
+    }
+
     @Test func overexposedImageHasLowerExposureScore() async throws {
         let normal = try SyntheticImageFactory.jpegData(width: 512, height: 512, color: UIColor(white: 0.45, alpha: 1))
         let bright = try SyntheticImageFactory.jpegData(width: 512, height: 512, color: .white)

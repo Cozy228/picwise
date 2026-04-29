@@ -19,6 +19,60 @@ struct SessionStoreTests {
         #expect(loaded == session)
     }
 
+    @Test func savesAndLoadsResultSnapshot() async throws {
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        let store = SessionStore(directory: directory)
+        let sessionID = UUID()
+        let assetID = UUID()
+        let snapshot = PickResultSnapshot(
+            session: PickSession(
+                id: sessionID,
+                createdAt: Date(timeIntervalSince1970: 0),
+                status: .completed,
+                assetIDs: [assetID]
+            ),
+            assets: [
+                PickAsset(
+                    id: assetID,
+                    sourceIdentifier: "asset",
+                    originalFilename: "asset.jpg",
+                    width: 100,
+                    height: 100,
+                    creationDate: Date(timeIntervalSince1970: 1)
+                )
+            ],
+            features: [
+                PhotoFeature(
+                    assetID: assetID,
+                    blurScore: 0.8,
+                    exposureScore: 0.7,
+                    contrastScore: 0.4,
+                    faceCount: 0,
+                    faceQuality: nil,
+                    eyeOpenScore: nil,
+                    compositionScore: nil,
+                    featurePrintData: Data("feature".utf8),
+                    createdAt: Date(timeIntervalSince1970: 2)
+                )
+            ],
+            groups: [
+                RankedGroup(
+                    id: UUID(),
+                    group: PhotoGroup(id: UUID(), assetIDs: [assetID], groupType: .single),
+                    assets: [
+                        RankedAsset(assetID: assetID, score: 0.75, decision: .single, reasonCodes: [])
+                    ]
+                )
+            ],
+            failedAssetIDs: []
+        )
+
+        try await store.saveResult(snapshot)
+        let loaded = try await store.loadResult(sessionID: sessionID)
+
+        #expect(loaded == snapshot)
+    }
+
     @Test func clearRemovesStoredSessions() async throws {
         let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
         let store = SessionStore(directory: directory)

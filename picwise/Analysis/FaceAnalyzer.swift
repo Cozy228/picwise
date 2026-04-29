@@ -10,36 +10,104 @@ nonisolated struct FaceFeature: Codable, Equatable, Sendable {
     let faceCount: Int
     let faceQuality: Float?
     let eyeOpenScore: Float?
+    let compositionScore: Float?
+}
+
+nonisolated struct FaceAnalysisRequests {
+    let quality: VNDetectFaceCaptureQualityRequest
+    let landmarks: VNDetectFaceLandmarksRequest
+
+    var all: [VNRequest] {
+        [quality, landmarks]
+    }
+}
+
+nonisolated enum FaceAnalysisRequestFactory {
+    static func makeRequests() -> FaceAnalysisRequests {
+        FaceAnalysisRequests(
+            quality: VNDetectFaceCaptureQualityRequest(),
+            landmarks: VNDetectFaceLandmarksRequest()
+        )
+    }
 }
 
 actor FaceAnalyzer: FaceAnalyzing {
     func analyzeFace(imageData: Data) async -> FaceFeature {
+        guard !Task.isCancelled else {
+            return Self.neutralFaceFeature
+        }
         guard let cgImage = UIImage(data: imageData)?.cgImage else {
             return Self.neutralFaceFeature
         }
 
-        let request = VNDetectFaceCaptureQualityRequest()
+        let requests = FaceAnalysisRequestFactory.makeRequests()
         let handler = VNImageRequestHandler(cgImage: cgImage)
         do {
-            try handler.perform([request])
-            let observations = request.results ?? []
-            let quality = observations.compactMap(\.faceCaptureQuality).max()
-            let mainFace = observations.max { lhs, rhs in
-                (lhs.faceCaptureQuality ?? 0) < (rhs.faceCaptureQuality ?? 0)
+            try handler.perform([requests.quality])
+            guard !Task.isCancelled else {
+                return Self.neutralFaceFeature
             }
+            let qualityObservations = requests.quality.results ?? []
+            requests.landmarks.inputFaceObservations = qualityObservations
+            try handler.perform([requests.landmarks])
+            guard !Task.isCancelled else {
+                return Self.neutralFaceFeature
+            }
+            let landmarkObservations = requests.landmarks.results ?? []
+            let quality = qualityObservations.compactMap(\.faceCaptureQuality).max()
+            let mainFace = mainFace(in: landmarkObservations)
             let eyeOpenScore = mainFace.flatMap { observation in
                 EyeOpenEstimator.score(
                     leftEye: observation.landmarks?.leftEye?.normalizedPoints,
                     rightEye: observation.landmarks?.rightEye?.normalizedPoints
                 )
             }
-            return FaceFeature(faceCount: observations.count, faceQuality: quality, eyeOpenScore: eyeOpenScore)
+            return FaceFeature(
+                faceCount: qualityObservations.count,
+                faceQuality: quality,
+                eyeOpenScore: eyeOpenScore,
+                compositionScore: mainFace.flatMap { FaceGeometryScorer.compositionScore(for: $0.boundingBox) }
+            )
         } catch {
             return Self.neutralFaceFeature
         }
     }
 
-    nonisolated private static let neutralFaceFeature = FaceFeature(faceCount: 0, faceQuality: nil, eyeOpenScore: nil)
+    private func mainFace(in observations: [VNFaceObservation]) -> VNFaceObservation? {
+        observations.max { lhs, rhs in
+            let lhsArea = lhs.boundingBox.width * lhs.boundingBox.height
+            let rhsArea = rhs.boundingBox.width * rhs.boundingBox.height
+            if lhsArea != rhsArea {
+                return lhsArea < rhsArea
+            }
+
+            return centerDistance(lhs.boundingBox) > centerDistance(rhs.boundingBox)
+        }
+    }
+
+    private func centerDistance(_ rect: CGRect) -> CGFloat {
+        let dx = rect.midX - 0.5
+        let dy = rect.midY - 0.5
+        return dx * dx + dy * dy
+    }
+
+    nonisolated private static let neutralFaceFeature = FaceFeature(
+        faceCount: 0,
+        faceQuality: nil,
+        eyeOpenScore: nil,
+        compositionScore: nil
+    )
+}
+
+nonisolated enum FaceGeometryScorer {
+    static func compositionScore(for boundingBox: CGRect) -> Float? {
+        guard boundingBox.width > 0, boundingBox.height > 0 else { return nil }
+        let area = min(max(boundingBox.width * boundingBox.height, 0), 1)
+        let centerDistance = hypot(boundingBox.midX - 0.5, boundingBox.midY - 0.5)
+        let centeredness = max(0, 1 - centerDistance / 0.70710678)
+        let sizeScore = min(area / 0.18, 1)
+        return Float(0.65 * centeredness + 0.35 * sizeScore)
+    }
 }
 
 nonisolated enum EyeOpenEstimator {

@@ -75,6 +75,21 @@ struct HomeView: View {
                 Label(selectionWarningText(selectionWarning), systemImage: "exclamationmark.triangle")
                     .font(.footnote)
                     .foregroundStyle(.orange)
+
+                if case .tooManyRecommended = selectionWarning {
+                    HStack {
+                        Button("Choose Fewer", systemImage: "photo.badge.minus") {
+                            selectedItems = []
+                            model.clearSelectionWarning()
+                        }
+                        .buttonStyle(.bordered)
+
+                        Button("Continue", systemImage: "arrow.right") {
+                            model.analyzeSelectedItems(selectedItems, allowAboveRecommended: true)
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                }
             }
         }
         .padding(.horizontal, PicwiseTheme.contentPadding)

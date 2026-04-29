@@ -3,7 +3,7 @@ import UIKit
 
 struct AnalysisProgressView: View {
     let progress: AnalysisProgress
-    let thumbnailDataByAssetID: [UUID: Data]
+    let latestThumbnailData: Data?
     let cancel: () -> Void
     @State private var showCancelConfirmation = false
 
@@ -71,13 +71,12 @@ struct AnalysisProgressView: View {
     }
 
     private var progressText: String {
+        if progress.processedCount >= progress.totalCount, !progress.message.isEmpty {
+            return progress.message
+        }
         if progress.totalCount == 0 {
             return progress.message.isEmpty ? "Preparing..." : progress.message
         }
         return "\(progress.processedCount) of \(progress.totalCount) photos"
-    }
-
-    private var latestThumbnailData: Data? {
-        thumbnailDataByAssetID.values.first
     }
 }

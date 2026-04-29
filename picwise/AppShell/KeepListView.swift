@@ -2,8 +2,15 @@ import SwiftUI
 
 struct KeepListView: View {
     let summary: PickResultSummary
+    let groups: [RankedGroup]
     let thumbnailDataByAssetID: [UUID: Data]
     let reviewImageDataByAssetID: [UUID: Data]
+    let backToGroups: () -> Void
+    let startNewPick: () -> Void
+    let setBest: (UUID, UUID) -> Void
+    let markBackup: (UUID, UUID) -> Void
+    let markIgnore: (UUID, UUID) -> Void
+    @State private var previewItem: PickResultItem?
 
     private let columns = [
         GridItem(.flexible(), spacing: 12),
@@ -21,6 +28,29 @@ struct KeepListView: View {
             .padding(PicwiseTheme.contentPadding)
         }
         .navigationTitle("Keep List")
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button("Groups", systemImage: "chevron.left", action: backToGroups)
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("New Pick", systemImage: "plus", action: startNewPick)
+            }
+        }
+        .navigationDestination(for: UUID.self) { groupID in
+            if let group = groups.first(where: { $0.id == groupID }) {
+                GroupDetailView(
+                    group: group,
+                    thumbnailDataByAssetID: thumbnailDataByAssetID,
+                    reviewImageDataByAssetID: reviewImageDataByAssetID,
+                    setBest: setBest,
+                    markBackup: markBackup,
+                    markIgnore: markIgnore
+                )
+            }
+        }
+        .sheet(item: $previewItem) { item in
+            PhotoPreviewSheet(imageData: imageData(for: item.assetID))
+        }
     }
 
     private var statsSummary: some View {
@@ -67,7 +97,7 @@ struct KeepListView: View {
             if summary.keepAssetIDs.isEmpty {
                 ContentUnavailableView("No photos to keep", systemImage: "photo.slash")
             } else {
-                photoGrid(assetIDs: summary.keepAssetIDs)
+                photoGrid(items: summary.keepItems)
             }
         }
     }
@@ -80,26 +110,61 @@ struct KeepListView: View {
                     .font(.headline)
                     .foregroundStyle(PicwiseTheme.DecisionColor.backup)
 
-                photoGrid(assetIDs: summary.backupAssetIDs)
+                photoGrid(items: summary.backupItems)
             }
         }
     }
 
-    private func photoGrid(assetIDs: [UUID]) -> some View {
+    private func photoGrid(items: [PickResultItem]) -> some View {
         LazyVGrid(columns: columns, spacing: 12) {
-            ForEach(assetIDs, id: \.self) { assetID in
-                PhotoThumbnailView(
-                    imageData: reviewImageDataByAssetID[assetID] ?? thumbnailDataByAssetID[assetID],
-                    size: .large
-                )
-                .aspectRatio(1, contentMode: .fill)
-                .frame(maxWidth: .infinity)
-                .clipShape(.rect(cornerRadius: PicwiseTheme.thumbnailCornerRadius))
+            ForEach(items) { item in
+                VStack(spacing: 8) {
+                    Button {
+                        previewItem = item
+                    } label: {
+                        PhotoThumbnailView(
+                            imageData: imageData(for: item.assetID),
+                            size: .large
+                        )
+                        .aspectRatio(1, contentMode: .fill)
+                        .frame(maxWidth: .infinity)
+                        .clipShape(.rect(cornerRadius: PicwiseTheme.thumbnailCornerRadius))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("View Photo")
+
+                    NavigationLink(value: item.groupID) {
+                        Label("Group", systemImage: "rectangle.stack")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                }
             }
         }
+    }
+
+    private func imageData(for assetID: UUID) -> Data? {
+        reviewImageDataByAssetID[assetID] ?? thumbnailDataByAssetID[assetID]
     }
 
     private var totalCount: Int {
         summary.keepAssetIDs.count + summary.backupAssetIDs.count
+    }
+}
+
+private struct PhotoPreviewSheet: View {
+    let imageData: Data?
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                Color.black.ignoresSafeArea()
+                PhotoThumbnailView(imageData: imageData, size: .large)
+                    .scaledToFit()
+                    .padding()
+            }
+            .navigationTitle("Photo")
+            .navigationBarTitleDisplayMode(.inline)
+        }
     }
 }

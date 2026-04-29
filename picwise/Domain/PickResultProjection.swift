@@ -10,6 +10,8 @@ nonisolated struct PickResultSummary: Equatable, Sendable {
     let groupCount: Int
     let keepAssetIDs: [UUID]
     let backupAssetIDs: [UUID]
+    let keepItems: [PickResultItem]
+    let backupItems: [PickResultItem]
 }
 
 nonisolated enum PickResultProjection {
@@ -21,11 +23,25 @@ nonisolated enum PickResultProjection {
         let backupAssetIDs = projectedGroups.compactMap { group in
             group.assets.first { $0.decision == .backup }?.assetID
         }
+        let keepItems = projectedGroups.compactMap { group -> PickResultItem? in
+            guard let asset = group.assets.first(where: { $0.decision == .keep || $0.decision == .single }) else {
+                return nil
+            }
+            return PickResultItem(assetID: asset.assetID, groupID: group.id, decision: asset.decision)
+        }
+        let backupItems = projectedGroups.compactMap { group -> PickResultItem? in
+            guard let asset = group.assets.first(where: { $0.decision == .backup }) else {
+                return nil
+            }
+            return PickResultItem(assetID: asset.assetID, groupID: group.id, decision: asset.decision)
+        }
 
         return PickResultSummary(
             groupCount: groups.count,
             keepAssetIDs: keepAssetIDs,
-            backupAssetIDs: backupAssetIDs
+            backupAssetIDs: backupAssetIDs,
+            keepItems: keepItems,
+            backupItems: backupItems
         )
     }
 

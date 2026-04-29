@@ -113,7 +113,7 @@ struct GroupDetailView: View {
                 }
                 .accessibilityLabel("Set as Best")
             }
-            if asset.decision != .backup {
+            if asset.decision != .backup && asset.decision != .keep && asset.decision != .single {
                 Button {
                     markBackup(asset.assetID, group.id)
                 } label: {

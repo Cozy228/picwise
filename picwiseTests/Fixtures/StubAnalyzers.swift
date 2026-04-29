@@ -42,7 +42,7 @@ private struct StubBasicQualityAnalyzer: BasicQualityAnalyzing {
 
 private struct StubFaceAnalyzer: FaceAnalyzing {
     func analyzeFace(imageData: Data) async -> FaceFeature {
-        FaceFeature(faceCount: 0, faceQuality: nil, eyeOpenScore: nil)
+        FaceFeature(faceCount: 0, faceQuality: nil, eyeOpenScore: nil, compositionScore: nil)
     }
 }
 

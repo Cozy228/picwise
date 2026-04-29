@@ -9,13 +9,16 @@ nonisolated struct BasicQuality: Codable, Equatable, Sendable {
 }
 
 actor BasicQualityAnalyzer {
+    nonisolated static let sampleMaxDimension = 512
+
     func analyze(imageData: Data) async throws -> BasicQuality {
         try Task.checkCancellation()
         guard let image = UIImage(data: imageData)?.cgImage else {
             throw BasicQualityAnalyzerError.invalidImageData
         }
 
-        let samples = LumaSampler.sample(cgImage: image, maxDimension: 128)
+        let samples = LumaSampler.sample(cgImage: image, maxDimension: Self.sampleMaxDimension)
+        try Task.checkCancellation()
         return BasicQuality(
             blurScore: LumaSampler.edgeVariance(samples),
             exposureScore: LumaSampler.exposureScore(samples),

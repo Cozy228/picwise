@@ -2,6 +2,8 @@ import SwiftUI
 
 struct GroupListView: View {
     let groups: [RankedGroup]
+    let failedPhotoCount: Int
+    let startNewPick: () -> Void
     let showKeepList: () -> Void
     let thumbnailDataByAssetID: [UUID: Data]
     let reviewImageDataByAssetID: [UUID: Data]
@@ -10,9 +12,18 @@ struct GroupListView: View {
     let markIgnore: (UUID, UUID) -> Void
 
     var body: some View {
-        List(groups) { group in
-            NavigationLink(value: group.id) {
-                groupRow(group)
+        List {
+            if failedPhotoCount > 0 {
+                Section {
+                    Label(failedPhotoMessage, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            ForEach(groups) { group in
+                NavigationLink(value: group.id) {
+                    groupRow(group)
+                }
             }
         }
         .navigationTitle("Groups")
@@ -29,6 +40,9 @@ struct GroupListView: View {
             }
         }
         .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button("New Pick", systemImage: "plus", action: startNewPick)
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Keep List", systemImage: "checklist", action: showKeepList)
             }
@@ -69,6 +83,14 @@ struct GroupListView: View {
         switch group.group.groupType {
         case .similar: "photo.on.rectangle"
         case .single: "photo"
+        }
+    }
+
+    private var failedPhotoMessage: String {
+        if failedPhotoCount == 1 {
+            "1 photo could not be analyzed."
+        } else {
+            "\(failedPhotoCount) photos could not be analyzed."
         }
     }
 }
