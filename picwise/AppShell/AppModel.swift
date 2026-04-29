@@ -19,6 +19,7 @@ final class AppModel {
     private(set) var rankedGroups: [RankedGroup] = []
     private(set) var overrides: [PickResultOverride] = []
     private(set) var thumbnailDataByAssetID: [UUID: Data] = [:]
+    private(set) var reviewImageDataByAssetID: [UUID: Data] = [:]
     private(set) var currentSessionID: UUID?
     var selectionWarning: SelectionValidationResult?
     private let selectedPhotoLoader: any SelectedPhotoLoading
@@ -28,9 +29,10 @@ final class AppModel {
     private let cacheStore: CacheStore
     private let imageDownsampler = ImageDownsampler()
     private var analysisTask: Task<Void, Never>?
+    private var baseRankedGroups: [RankedGroup] = []
 
     var keepSummary: PickResultSummary {
-        PickResultProjection.project(groups: rankedGroups, overrides: overrides)
+        PickResultProjection.project(groups: baseRankedGroups, overrides: overrides)
     }
 
     init(
@@ -82,15 +84,26 @@ final class AppModel {
 
         analysisTask = Task { [weak self] in
             guard let self else { return }
-            let loadedPhotos = await selectedPhotoLoader.load(items: items)
+            var preparedPhotos: [PreparedPhoto] = []
             do {
-                try await analyzeLoadedPhotos(loadedPhotos, sessionID: sessionID)
+                try await selectedPhotoLoader.load(items: items) { result in
+                    try Task.checkCancellation()
+                    guard let preparedPhoto = try await self.preparePhoto(result) else { return }
+                    preparedPhotos.append(preparedPhoto)
+                    self.progress = AnalysisProgress(
+                        processedCount: preparedPhotos.count,
+                        totalCount: items.count,
+                        message: "Loading photos..."
+                    )
+                }
+                try Task.checkCancellation()
+                try await analyzePreparedPhotos(preparedPhotos, sessionID: sessionID)
             } catch is CancellationError {
                 cancelAnalysis()
             } catch {
                 progress = AnalysisProgress(
                     processedCount: 0,
-                    totalCount: loadedPhotos.count,
+                    totalCount: items.count,
                     message: "Analysis failed."
                 )
                 screen = .home
@@ -102,18 +115,28 @@ final class AppModel {
         _ loadedPhotos: [SelectedPhotoLoadResult],
         sessionID: UUID = UUID()
     ) async throws {
-        let loadedWithData = loadedPhotos.compactMap { result -> SelectedPhotoLoadResult? in
-            result.data == nil ? nil : result
-        }
-        validateSelection(count: loadedWithData.count)
+        let preparedPhotos = try await preparePhotos(from: loadedPhotos)
+        try await analyzePreparedPhotos(preparedPhotos, sessionID: sessionID)
+    }
+
+    private func analyzePreparedPhotos(
+        _ preparedPhotos: [PreparedPhoto],
+        sessionID: UUID
+    ) async throws {
+        validateSelection(count: preparedPhotos.count)
         guard screen == .analyzing else { return }
 
         currentSessionID = sessionID
-        let assets = loadedWithData.map(makeAsset)
-        let imageDataByAssetID = Dictionary(uniqueKeysWithValues: loadedWithData.map { result in
-            (result.id, result.data ?? Data())
+        let assets = preparedPhotos.map(\.asset)
+        let imageDataByAssetID = Dictionary(uniqueKeysWithValues: preparedPhotos.map { photo in
+            (photo.asset.id, photo.analysisData)
         })
-        thumbnailDataByAssetID = try await makeThumbnailDataByAssetID(from: loadedWithData)
+        thumbnailDataByAssetID = Dictionary(uniqueKeysWithValues: preparedPhotos.map { photo in
+            (photo.asset.id, photo.thumbnailData)
+        })
+        reviewImageDataByAssetID = Dictionary(uniqueKeysWithValues: preparedPhotos.map { photo in
+            (photo.asset.id, photo.reviewData)
+        })
 
         try await sessionStore.save(session: PickSession(
             id: sessionID,
@@ -139,6 +162,7 @@ final class AppModel {
     }
 
     func finishAnalysis(groups: [RankedGroup], sessionID: UUID? = nil) {
+        baseRankedGroups = groups
         rankedGroups = groups
         overrides = []
         if let sessionID {
@@ -148,6 +172,7 @@ final class AppModel {
     }
 
     func setBest(assetID: UUID, inGroupID groupID: UUID) async {
+        let previousGroups = rankedGroups
         overrides.removeAll { override in
             if case .setBest(let existingGroupID, _) = override {
                 return existingGroupID == groupID
@@ -155,14 +180,17 @@ final class AppModel {
             return false
         }
         overrides.append(.setBest(groupID: groupID, assetID: assetID))
+        refreshProjectedGroups()
         try? await persistPreferenceEvent(
             groupID: groupID,
             assetID: assetID,
-            eventType: .setBest
+            eventType: .setBest,
+            previousGroups: previousGroups
         )
     }
 
     func markBackup(assetID: UUID, inGroupID groupID: UUID) async {
+        let previousGroups = rankedGroups
         overrides.removeAll { override in
             if case .markBackup(let existingGroupID, _) = override {
                 return existingGroupID == groupID
@@ -170,14 +198,17 @@ final class AppModel {
             return false
         }
         overrides.append(.markBackup(groupID: groupID, assetID: assetID))
+        refreshProjectedGroups()
         try? await persistPreferenceEvent(
             groupID: groupID,
             assetID: assetID,
-            eventType: .markBackup
+            eventType: .markBackup,
+            previousGroups: previousGroups
         )
     }
 
     func markIgnore(assetID: UUID, inGroupID groupID: UUID) async {
+        let previousGroups = rankedGroups
         overrides.removeAll { override in
             if case .markIgnore(let existingGroupID, let existingAssetID) = override {
                 return existingGroupID == groupID && existingAssetID == assetID
@@ -185,10 +216,12 @@ final class AppModel {
             return false
         }
         overrides.append(.markIgnore(groupID: groupID, assetID: assetID))
+        refreshProjectedGroups()
         try? await persistPreferenceEvent(
             groupID: groupID,
             assetID: assetID,
-            eventType: .markIgnore
+            eventType: .markIgnore,
+            previousGroups: previousGroups
         )
     }
 
@@ -209,47 +242,70 @@ final class AppModel {
         try await cacheStore.clearAll()
         progress = AnalysisProgress(processedCount: 0, totalCount: 0, message: "")
         rankedGroups = []
+        baseRankedGroups = []
         overrides = []
         thumbnailDataByAssetID = [:]
+        reviewImageDataByAssetID = [:]
         currentSessionID = nil
         selectionWarning = nil
         screen = .home
     }
 
-    private func makeAsset(from result: SelectedPhotoLoadResult) -> PickAsset {
-        let image = result.data.flatMap(UIImage.init(data:))
-        return PickAsset(
-            id: result.id,
-            sourceIdentifier: result.filename,
-            originalFilename: result.filename,
-            width: Int(image?.size.width ?? 0),
-            height: Int(image?.size.height ?? 0),
-            creationDate: nil
-        )
-    }
-
-    private func makeThumbnailDataByAssetID(from loadedPhotos: [SelectedPhotoLoadResult]) async throws -> [UUID: Data] {
-        var thumbnailDataByAssetID: [UUID: Data] = [:]
+    private func preparePhotos(from loadedPhotos: [SelectedPhotoLoadResult]) async throws -> [PreparedPhoto] {
+        var preparedPhotos: [PreparedPhoto] = []
         for photo in loadedPhotos {
             try Task.checkCancellation()
-            guard let data = photo.data else { continue }
-            thumbnailDataByAssetID[photo.id] = try await imageDownsampler.downsampleData(
-                data: data,
-                maxPixelSize: Self.thumbnailMaxPixelSize
-            ) ?? data
+            guard let preparedPhoto = try await preparePhoto(photo) else { continue }
+            preparedPhotos.append(preparedPhoto)
         }
-        return thumbnailDataByAssetID
+        return preparedPhotos
+    }
+
+    private func preparePhoto(_ result: SelectedPhotoLoadResult) async throws -> PreparedPhoto? {
+        guard let data = result.data else { return nil }
+        let metadata = ImageMetadataReader.read(from: data)
+        guard let analysisData = try await imageDownsampler.downsampleData(
+            data: data,
+            maxPixelSize: Self.analysisMaxPixelSize
+        ) else {
+            return nil
+        }
+        let thumbnailData = try await imageDownsampler.downsampleData(
+            data: data,
+            maxPixelSize: Self.thumbnailMaxPixelSize
+        ) ?? analysisData
+
+        return PreparedPhoto(
+            asset: PickAsset(
+                id: result.id,
+                sourceIdentifier: result.filename,
+                originalFilename: result.filename,
+                width: metadata.width,
+                height: metadata.height,
+                creationDate: result.creationDate ?? metadata.creationDate
+            ),
+            analysisData: analysisData,
+            thumbnailData: thumbnailData,
+            reviewData: analysisData
+        )
     }
 
     private func persistPreferenceEvent(
         groupID: UUID,
         assetID: UUID,
-        eventType: PreferenceEventType
+        eventType: PreferenceEventType,
+        previousGroups: [RankedGroup]
     ) async throws {
         guard
             let sessionID = currentSessionID,
-            let group = rankedGroups.first(where: { $0.id == groupID }),
-            let loserAssetID = group.assets.first(where: { $0.assetID != assetID })?.assetID
+            let previousGroup = previousGroups.first(where: { $0.id == groupID }),
+            let updatedGroup = rankedGroups.first(where: { $0.id == groupID }),
+            let pair = preferencePair(
+                assetID: assetID,
+                eventType: eventType,
+                previousGroup: previousGroup,
+                updatedGroup: updatedGroup
+            )
         else {
             return
         }
@@ -257,11 +313,48 @@ final class AppModel {
         try await preferenceEventStore.append(event: PreferenceEvent(
             sessionID: sessionID,
             groupID: groupID,
-            winnerAssetID: assetID,
-            loserAssetID: loserAssetID,
+            winnerAssetID: pair.winnerAssetID,
+            loserAssetID: pair.loserAssetID,
             eventType: eventType,
             createdAt: Date()
         ))
+    }
+
+    private func refreshProjectedGroups() {
+        rankedGroups = PickResultProjection.projectGroups(groups: baseRankedGroups, overrides: overrides)
+    }
+
+    private func preferencePair(
+        assetID: UUID,
+        eventType: PreferenceEventType,
+        previousGroup: RankedGroup,
+        updatedGroup: RankedGroup
+    ) -> (winnerAssetID: UUID, loserAssetID: UUID)? {
+        switch eventType {
+        case .setBest, .markBackup:
+            let previousWinner = recommendedAssetID(in: previousGroup)
+            let loserAssetID = previousWinner == assetID ? firstOtherAssetID(in: previousGroup, assetID: assetID) : previousWinner
+            guard let loserAssetID else {
+                return nil
+            }
+            return (winnerAssetID: assetID, loserAssetID: loserAssetID)
+        case .markIgnore:
+            let previousWinner = recommendedAssetID(in: previousGroup)
+            let updatedWinner = recommendedAssetID(in: updatedGroup)
+            let winnerAssetID = previousWinner == assetID ? updatedWinner : previousWinner
+            guard let winnerAssetID, winnerAssetID != assetID else { return nil }
+            return (winnerAssetID: winnerAssetID, loserAssetID: assetID)
+        }
+    }
+
+    private func recommendedAssetID(in group: RankedGroup) -> UUID? {
+        group.assets.first { asset in
+            asset.decision == .keep || asset.decision == .single
+        }?.assetID
+    }
+
+    private func firstOtherAssetID(in group: RankedGroup, assetID: UUID) -> UUID? {
+        group.assets.first { $0.assetID != assetID }?.assetID
     }
 
     private static var defaultStorageDirectory: URL {
@@ -270,4 +363,12 @@ final class AppModel {
     }
 
     private static let thumbnailMaxPixelSize: CGFloat = 256
+    private static let analysisMaxPixelSize: CGFloat = 1024
+}
+
+private struct PreparedPhoto {
+    let asset: PickAsset
+    let analysisData: Data
+    let thumbnailData: Data
+    let reviewData: Data
 }

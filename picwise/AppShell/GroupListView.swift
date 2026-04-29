@@ -4,25 +4,30 @@ struct GroupListView: View {
     let groups: [RankedGroup]
     let showKeepList: () -> Void
     let thumbnailDataByAssetID: [UUID: Data]
+    let reviewImageDataByAssetID: [UUID: Data]
     let setBest: (UUID, UUID) -> Void
     let markBackup: (UUID, UUID) -> Void
     let markIgnore: (UUID, UUID) -> Void
 
     var body: some View {
         List(groups) { group in
-            NavigationLink {
-                GroupDetailView(
-                    group: group,
-                    thumbnailDataByAssetID: thumbnailDataByAssetID,
-                    setBest: setBest,
-                    markBackup: markBackup,
-                    markIgnore: markIgnore
-                )
-            } label: {
+            NavigationLink(value: group.id) {
                 groupRow(group)
             }
         }
         .navigationTitle("Groups")
+        .navigationDestination(for: UUID.self) { groupID in
+            if let group = groups.first(where: { $0.id == groupID }) {
+                GroupDetailView(
+                    group: group,
+                    thumbnailDataByAssetID: thumbnailDataByAssetID,
+                    reviewImageDataByAssetID: reviewImageDataByAssetID,
+                    setBest: setBest,
+                    markBackup: markBackup,
+                    markIgnore: markIgnore
+                )
+            }
+        }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Keep List", systemImage: "checklist", action: showKeepList)

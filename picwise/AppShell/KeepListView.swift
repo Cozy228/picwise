@@ -3,6 +3,7 @@ import SwiftUI
 struct KeepListView: View {
     let summary: PickResultSummary
     let thumbnailDataByAssetID: [UUID: Data]
+    let reviewImageDataByAssetID: [UUID: Data]
 
     private let columns = [
         GridItem(.flexible(), spacing: 12),
@@ -88,7 +89,7 @@ struct KeepListView: View {
         LazyVGrid(columns: columns, spacing: 12) {
             ForEach(assetIDs, id: \.self) { assetID in
                 PhotoThumbnailView(
-                    imageData: thumbnailDataByAssetID[assetID],
+                    imageData: reviewImageDataByAssetID[assetID] ?? thumbnailDataByAssetID[assetID],
                     size: .large
                 )
                 .aspectRatio(1, contentMode: .fill)

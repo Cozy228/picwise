@@ -138,6 +138,56 @@ struct AnalysisPipelineTests {
         ])
     }
 
+    @Test func basicQualityFailureSkipsOnlyThatAsset() async throws {
+        let badData = Data("bad".utf8)
+        let assets = [
+            PickAsset(
+                id: UUID(),
+                sourceIdentifier: "bad",
+                originalFilename: nil,
+                width: 100,
+                height: 100,
+                creationDate: Date(timeIntervalSince1970: 0)
+            ),
+            PickAsset(
+                id: UUID(),
+                sourceIdentifier: "first",
+                originalFilename: nil,
+                width: 100,
+                height: 100,
+                creationDate: Date(timeIntervalSince1970: 1)
+            ),
+            PickAsset(
+                id: UUID(),
+                sourceIdentifier: "second",
+                originalFilename: nil,
+                width: 100,
+                height: 100,
+                creationDate: Date(timeIntervalSince1970: 2)
+            )
+        ]
+        let pipeline = AnalysisPipeline(analyzers: AnalysisDependencies(
+            basicQualityAnalyzer: FailingForDataBasicQualityAnalyzer(failingData: badData),
+            faceAnalyzer: PipelineNeutralFaceAnalyzer(),
+            featurePrintExtractor: StubFeaturePrintExtractor(distances: [
+                FeatureDistanceKey(assets[1].id, assets[2].id): 0.1
+            ]),
+            rankingEngine: RankingEngine()
+        ))
+
+        let groups = try await pipeline.run(
+            assets: assets,
+            imageDataByAssetID: [
+                assets[0].id: badData,
+                assets[1].id: Data("first".utf8),
+                assets[2].id: Data("second".utf8)
+            ]
+        ) { _ in }
+
+        #expect(groups.flatMap { $0.group.assetIDs }.contains(assets[0].id) == false)
+        #expect(groups.map { $0.group.assetIDs } == [[assets[1].id, assets[2].id]])
+    }
+
     @Test func cancellationThrowsCancellationError() async throws {
         let pipeline = AnalysisPipeline(analyzers: .slowStub())
         let asset = PickAsset(
@@ -174,6 +224,29 @@ private struct FailingFeaturePrintExtractor: FeaturePrintExtracting {
 }
 
 private struct FailingFaceAnalyzer: FaceAnalyzing {
+    func analyzeFace(imageData: Data) async -> FaceFeature {
+        FaceFeature(faceCount: 0, faceQuality: nil, eyeOpenScore: nil)
+    }
+}
+
+private struct FailingForDataBasicQualityAnalyzer: BasicQualityAnalyzing {
+    let failingData: Data
+
+    func analyze(imageData: Data) async throws -> BasicQuality {
+        if imageData == failingData {
+            throw BasicQualityAnalyzerError.invalidImageData
+        }
+        return BasicQuality(
+            blurScore: 0.8,
+            exposureScore: 0.8,
+            contrastScore: 0.5,
+            overexposedRatio: 0,
+            underexposedRatio: 0
+        )
+    }
+}
+
+private struct PipelineNeutralFaceAnalyzer: FaceAnalyzing {
     func analyzeFace(imageData: Data) async -> FaceFeature {
         FaceFeature(faceCount: 0, faceQuality: nil, eyeOpenScore: nil)
     }

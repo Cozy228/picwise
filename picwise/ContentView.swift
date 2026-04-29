@@ -28,6 +28,7 @@ struct AppShellView: View {
                         groups: model.rankedGroups,
                         showKeepList: { model.showKeepList() },
                         thumbnailDataByAssetID: model.thumbnailDataByAssetID,
+                        reviewImageDataByAssetID: model.reviewImageDataByAssetID,
                         setBest: { assetID, groupID in
                             Task { await model.setBest(assetID: assetID, inGroupID: groupID) }
                         },
@@ -41,7 +42,8 @@ struct AppShellView: View {
                 case .keepList:
                     KeepListView(
                         summary: model.keepSummary,
-                        thumbnailDataByAssetID: model.thumbnailDataByAssetID
+                        thumbnailDataByAssetID: model.thumbnailDataByAssetID,
+                        reviewImageDataByAssetID: model.reviewImageDataByAssetID
                     )
                 }
             }

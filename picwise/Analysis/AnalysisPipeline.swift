@@ -44,7 +44,14 @@ nonisolated struct AnalysisPipeline: Sendable {
             for asset in assets {
                 try Task.checkCancellation()
                 let imageData = imageDataByAssetID[asset.id] ?? Data()
-                let basic = try await analyzers.basicQualityAnalyzer.analyze(imageData: imageData)
+                let basic: BasicQuality
+                do {
+                    basic = try await analyzers.basicQualityAnalyzer.analyze(imageData: imageData)
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    continue
+                }
                 let face = await analyzers.faceAnalyzer.analyzeFace(imageData: imageData)
                 let featurePrint = await analyzers.featurePrintExtractor.extractFeaturePrint(
                     from: imageData,
@@ -74,12 +81,14 @@ nonisolated struct AnalysisPipeline: Sendable {
             }
 
             let groupingEngine = SimilarityGroupingEngine(timeBucketGap: 30, featureDistanceThreshold: 0.35)
+            let analyzedAssetIDs = Set(features.map(\.assetID))
+            let analyzedAssets = assets.filter { analyzedAssetIDs.contains($0.id) }
             let distances = await featureDistances(
-                assets: assets,
+                assets: analyzedAssets,
                 featurePrintByAssetID: featurePrintByAssetID,
                 timeBucketGap: groupingEngine.timeBucketGap
             )
-            let groups = groupingEngine.group(assets: assets, distances: distances)
+            let groups = groupingEngine.group(assets: analyzedAssets, distances: distances)
             await analyzers.featurePrintExtractor.clearCachedFeaturePrints()
             return groups.map { analyzers.rankingEngine.rank(group: $0, features: features) }
         } catch {

@@ -3,6 +3,7 @@ import SwiftUI
 struct GroupDetailView: View {
     let group: RankedGroup
     let thumbnailDataByAssetID: [UUID: Data]
+    let reviewImageDataByAssetID: [UUID: Data]
     let setBest: (UUID, UUID) -> Void
     let markBackup: (UUID, UUID) -> Void
     let markIgnore: (UUID, UUID) -> Void
@@ -35,7 +36,7 @@ struct GroupDetailView: View {
                 .foregroundStyle(.accent)
 
             PhotoThumbnailView(
-                imageData: thumbnailDataByAssetID[asset.assetID],
+                imageData: reviewImageData(for: asset.assetID),
                 size: .large
             )
             .aspectRatio(4 / 3, contentMode: .fill)
@@ -66,7 +67,7 @@ struct GroupDetailView: View {
     private func assetCard(_ asset: RankedAsset) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             PhotoThumbnailView(
-                imageData: thumbnailDataByAssetID[asset.assetID],
+                imageData: reviewImageData(for: asset.assetID),
                 size: .large
             )
             .aspectRatio(1, contentMode: .fill)
@@ -130,5 +131,9 @@ struct GroupDetailView: View {
             }
         }
         .buttonStyle(.bordered)
+    }
+
+    private func reviewImageData(for assetID: UUID) -> Data? {
+        reviewImageDataByAssetID[assetID] ?? thumbnailDataByAssetID[assetID]
     }
 }
